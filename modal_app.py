@@ -1,9 +1,10 @@
 """Modal deployment entrypoint for BondBreak v6.1.
 
 Exposes:
-- `fastapi_app`: FastAPI ASGI app handling validation, cache lookup,
-  async dispatch (`.spawn()`), polling, and SSE progress streaming.
-- `run_simulation_gpu`: GPU container worker with `max_containers` guard.
+- `fastapi_app`: Lightweight CPU ASGI app serving BOTH the FastAPI API and the
+  upgraded 3Dmol.js frontend at `/` (same-origin, zero CORS issues).
+- `run_simulation_gpu`: GPU container worker with `max_containers` guard,
+  MACE-OMol25, GFN2-xTB/ALPB (`tblite`), Geodesic Interpolation, and Sella.
 
 Deploy with:
     modal deploy modal_app.py
@@ -24,9 +25,10 @@ except ImportError:
     modal = None
 
 if modal is not None:
-    image = (
+    # Slim CPU image for fast cold starts on API, Gatekeeper, SSE, and UI serving
+    api_image = (
         modal.Image.debian_slim(python_version="3.12")
-        .apt_install("libxrender1", "libxext6", "build-essential")
+        .apt_install("libxrender1", "libxext6")
         .pip_install(
             "fastapi>=0.115.0",
             "uvicorn>=0.30.0",
@@ -38,12 +40,33 @@ if modal is not None:
             "ase>=3.23.0",
             "numpy>=1.26.0",
             "scipy>=1.13.0",
-            "sella>=2.3.4",
             "redis>=5.0.0",
             "sse-starlette>=2.1.0",
+        )
+        .add_local_python_source("backend")
+        .add_local_dir("frontend", remote_path="/root/frontend")
+    )
+
+    # Full GPU worker image with MLIP + real xTB-ALPB (`tblite`) + Sella + Geodesic
+    gpu_image = (
+        modal.Image.debian_slim(python_version="3.12")
+        .apt_install("libxrender1", "libxext6", "build-essential")
+        .pip_install(
+            "fastapi>=0.115.0",
+            "pydantic>=2.7.0",
+            "pydantic-settings>=2.3.0",
+            "httpx>=0.27.0",
+            "groq>=0.11.0",
+            "rdkit>=2024.3.1",
+            "ase>=3.23.0",
+            "numpy>=1.26.0",
+            "scipy>=1.13.0",
+            "sella>=2.3.4",
+            "redis>=5.0.0",
+            "tblite>=0.8.0",
+            "geodesic-interpolate>=0.1.0",
             "torch>=2.3.0",
             "mace-torch>=0.3.6",
-            "geodesic-interpolate>=0.1.0",
         )
         .add_local_python_source("backend")
     )
@@ -51,7 +74,7 @@ if modal is not None:
     app = modal.App(APP_NAME)
 
     @app.function(
-        image=image,
+        image=gpu_image,
         gpu=GPU_TYPE,
         timeout=900,
         max_containers=MAX_CONTAINERS,
@@ -79,8 +102,9 @@ if modal is not None:
         )
 
     @app.function(
-        image=image,
+        image=api_image,
         timeout=120,
+        env={"BONDBREAK_FRONTEND_DIR": "/root/frontend"},
         secrets=[modal.Secret.from_name("bondbreak-secrets")],
     )
     @modal.asgi_app()

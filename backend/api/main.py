@@ -42,7 +42,9 @@ from backend.worker.tasks import execute_job_with_store
 
 logger = logging.getLogger(__name__)
 
-FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+import os
+
+FRONTEND_DIR = Path(os.getenv("BONDBREAK_FRONTEND_DIR") or (Path(__file__).resolve().parents[2] / "frontend"))
 
 
 def default_dispatch_job(

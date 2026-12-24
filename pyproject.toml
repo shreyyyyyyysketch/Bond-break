@@ -25,6 +25,7 @@ dependencies = [
 gpu = [
     "torch>=2.3.0",
     "mace-torch>=0.3.6",
+    "tblite>=0.8.0",
     "geodesic-interpolate>=0.1.0",
     "rxnmapper>=0.3.0",
     "modal>=0.64.0",
