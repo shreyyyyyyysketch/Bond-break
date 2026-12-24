@@ -1,10 +1,12 @@
-/* BondBreak v6.1 Frontend Controller
- * - Real SSE progress streaming with Last-Event-ID resume & polling fallback (NO fake timers!)
+/* BondBreak v6.1 — Reaction Studio Frontend Controller
+ * - Warm editorial parchment studio + Rowan-inspired crisp 3Dmol.js rendering
+ * - Real SSE progress streaming with Last-Event-ID resume & polling fallback (NO fake timers)
  * - GPU waiting room UI ("Position #X in GPU queue...")
- * - Multi-step mechanism decomposition cards (e.g. Aldol Condensation)
- * - 3Dmol.js solid + dashed/translucent partial-bond cylinders (Alvarez dual-threshold)
- * - Mobile browser detection: 30 FPS cap + reduced cylinder tessellation
- * - One-click client-side exports: .webm/.mp4, .gif, .csv, .xyz
+ * - Multi-step mechanism decomposition cards (e.g., Aldol Condensation)
+ * - Alvarez dual-threshold solid + dashed partial-bond cylinders
+ * - Interactive SVG gas-vs-solvated energy profile synced to trajectory scrubber
+ * - Resize-reactive mobile detection: 30 FPS cap + reduced cylinder tessellation
+ * - One-click client-side exports: .mp4/.webm, .gif, .csv, .xyz
  */
 
 // ── API Base Detection ────────────────────────────────────────────────────────
@@ -12,26 +14,69 @@ const API_BASE = window.BONDBREAK_API_BASE || (
   location.protocol === 'file:' ? 'http://localhost:8000' : ''
 );
 
-// ── Mobile Detection & Quality Profile ────────────────────────────────────────
-const IS_MOBILE = (
-  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
-  (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
-  window.innerWidth <= 640
-);
-const TARGET_FPS = IS_MOBILE ? 30 : 60;
-const MIN_RENDER_INTERVAL_MS = Math.round(1000 / TARGET_FPS);
+// ── Mobile Detection & Resize-Reactive Quality Profile ────────────────────────
+function detectMobileProfile() {
+  return (
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    window.innerWidth <= 640
+  );
+}
 
-// ── Chemistry Display Tables ──────────────────────────────────────────────────
-const ELEMENT_COLORS = {
-  H: '#f8fafc', B: '#ffb5b5', C: '#4f5565', N: '#3b82f6', O: '#ef4444',
-  F: '#84cc16', Si: '#eab308', P: '#f97316', S: '#facc15', Cl: '#22c55e',
-  Br: '#a62929', I: '#9333ea', Na: '#8b5cf6', K: '#7c3aed', Ca: '#22c55e',
-  Fe: '#ea580c', Cu: '#d97706', Zn: '#64748b', default: '#cbd5e1',
+let isMobile = detectMobileProfile();
+let targetFps = isMobile ? 30 : 60;
+let minRenderIntervalMs = Math.round(1000 / targetFps);
+
+function updatePerfProfile() {
+  isMobile = detectMobileProfile();
+  targetFps = isMobile ? 30 : 60;
+  minRenderIntervalMs = Math.round(1000 / targetFps);
+  const pill = document.getElementById('mobilePerfPill');
+  if (!pill) return;
+  if (isMobile) {
+    pill.textContent = 'Mobile · 30 FPS Cap';
+    pill.classList.add('mobile');
+  } else {
+    pill.textContent = 'Desktop · 60 FPS';
+    pill.classList.remove('mobile');
+  }
+}
+
+// ── Rowan-Inspired CPK Palette & Radii ────────────────────────────────────────
+const ELEMENT_STYLE = {
+  H:  { color: '#f1f3f5', radius: 0.20, vdw: 1.05 },
+  B:  { color: '#e29898', radius: 0.34, vdw: 1.60 },
+  C:  { color: '#7d828a', radius: 0.33, vdw: 1.52 },
+  N:  { color: '#4c73dc', radius: 0.32, vdw: 1.40 },
+  O:  { color: '#dc3545', radius: 0.31, vdw: 1.36 },
+  F:  { color: '#65b836', radius: 0.27, vdw: 1.30 },
+  Si: { color: '#c49b3a', radius: 0.41, vdw: 1.75 },
+  P:  { color: '#df7620', radius: 0.37, vdw: 1.62 },
+  S:  { color: '#d4a626', radius: 0.37, vdw: 1.62 },
+  Cl: { color: '#3b9b49', radius: 0.36, vdw: 1.56 },
+  Br: { color: '#a6452c', radius: 0.40, vdw: 1.66 },
+  I:  { color: '#7b4ca8', radius: 0.44, vdw: 1.76 },
+  Na: { color: '#7c5cdb', radius: 0.44, vdw: 1.85 },
+  K:  { color: '#6f42c1', radius: 0.48, vdw: 2.00 },
+  Ca: { color: '#3b9b49', radius: 0.46, vdw: 1.90 },
+  Fe: { color: '#cf6a2a', radius: 0.44, vdw: 1.80 },
+  Cu: { color: '#c27a34', radius: 0.42, vdw: 1.72 },
+  Zn: { color: '#6f7b8a', radius: 0.42, vdw: 1.72 },
+  default: { color: '#a9b0ba', radius: 0.34, vdw: 1.50 },
 };
-const ATOM_RADII = {
-  H: 0.24, B: 0.36, C: 0.40, N: 0.38, O: 0.36, F: 0.32,
-  Si: 0.46, P: 0.44, S: 0.43, Cl: 0.42, Br: 0.48, I: 0.52,
-};
+
+const SOLID_BOND_COLOR = '#2f333a';
+const FORMING_COLOR = '#2d6a4f';
+const BREAKING_COLOR = '#b9382c';
+const PARTIAL_COLOR = '#b45309';
+const VIEWPORT_BG = '#faf8f4';
+
+const RENDER_MODES = [
+  { key: 'ball_stick', label: 'Ball & Stick' },
+  { key: 'stick', label: 'Stick' },
+  { key: 'spacefill', label: 'Spacefill' },
+];
+
 const STAGE_ORDER = [
   { key: 'queued', label: 'Queue' },
   { key: 'gatekeeper', label: 'RDKit Gate' },
@@ -48,16 +93,25 @@ const STAGE_ORDER = [
   { key: 'done', label: 'Done' },
 ];
 
+const CHART = { vbW: 360, vbH: 190, left: 48, right: 346, top: 24, bottom: 156 };
+
 // ── Mutable State ─────────────────────────────────────────────────────────────
 let viewer = null;
 let rafId = null;
 let isPlaying = false;
 let lastAnimTick = 0;
-let currentFrameDelayMs = 130;
+let speedMultiplier = 2;
+let currentFrameDelayMs = 110;
 let frameIndex = 0;
+let renderModeIdx = 0;
+let forceRecompute = false;
 
 let activeResult = null;
 let activePlan = null;
+let activeBondPairs = [];
+let activeChartMeta = null;
+let isScrubbingChart = false;
+
 let activeEventSource = null;
 let pollTimer = null;
 let elapsedTimer = null;
@@ -67,46 +121,241 @@ let activeJobId = null;
 let chatHistory = [];
 let cameraInitialized = false;
 
-// ── Init ──────────────────────────────────────────────────────────────────────
+// ── Initialization & Event Wiring ─────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
-  const perfPill = document.getElementById('mobilePerfPill');
-  if (IS_MOBILE) {
-    perfPill.textContent = 'Mobile · 30 FPS Cap · Low-Poly';
-    perfPill.classList.add('mobile-on');
-  } else {
-    perfPill.textContent = 'Desktop · 60 FPS · Full Quality';
-  }
-
-  document.getElementById('rxnInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') handleDecomposeOrSimulate();
-  });
-  document.getElementById('chatInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') askGroq();
+  updatePerfProfile();
+  window.addEventListener('resize', () => {
+    updatePerfProfile();
+    if (viewer) {
+      viewer.resize();
+      viewer.render();
+    }
   });
 
+  // Topbar ticker toggles live SSE queue panel
+  document.getElementById('tickerPill').addEventListener('click', () => {
+    const qp = document.getElementById('queuePanel');
+    if (activeJobId || !qp.hidden) {
+      qp.hidden = !qp.hidden;
+    }
+  });
+
+  // Export dropdown menu
+  const exportMenuBtn = document.getElementById('exportMenuBtn');
+  const exportDropdown = document.getElementById('exportDropdown');
+  exportMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = exportDropdown.hidden;
+    exportDropdown.hidden = !open;
+    exportMenuBtn.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', () => {
+    if (!exportDropdown.hidden) {
+      exportDropdown.hidden = true;
+      exportMenuBtn.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  document.querySelectorAll('[data-export]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      exportDropdown.hidden = true;
+      exportMenuBtn.setAttribute('aria-expanded', 'false');
+      const kind = btn.dataset.export;
+      if (kind === 'video') exportVideo();
+      else if (kind === 'gif') exportGIF();
+      else if (kind === 'csv') exportCSV();
+      else if (kind === 'xyz') exportXYZ();
+    });
+  });
+
+  // AI Chemist Drawer toggle
+  document.getElementById('aiDrawerBtn').addEventListener('click', () => toggleAiDrawer());
+  document.getElementById('closeAiBtn').addEventListener('click', () => toggleAiDrawer(false));
+
+  // Command dock controls
+  const rxnInput = document.getElementById('rxnInput');
+  rxnInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') handleSimulate();
+  });
+  rxnInput.addEventListener('input', () => {
+    document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
+  });
+
+  const bypassBtn = document.getElementById('forceRecomputeBtn');
+  bypassBtn.addEventListener('click', () => {
+    forceRecompute = !forceRecompute;
+    bypassBtn.setAttribute('aria-pressed', String(forceRecompute));
+  });
+
+  document.getElementById('decomposeBtn').addEventListener('click', () => handleDecompose());
+  document.getElementById('simulateBtn').addEventListener('click', () => handleSimulate());
+
+  // Preset chips: populate input + solvent (user clicks Simulate or Decompose)
+  document.querySelectorAll('.preset-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      rxnInput.value = chip.dataset.rxn || '';
+      const solventSel = document.getElementById('solventSelect');
+      if (chip.dataset.solvent) solventSel.value = chip.dataset.solvent;
+      const isSmiles = rxnInput.value.includes('>>');
+      setStatus(
+        isSmiles
+          ? `Preset loaded: ${rxnInput.value} (${solventSel.value || 'auto'}). Click Simulate to run.`
+          : `Preset loaded: "${rxnInput.value}". Click Decompose to inspect elementary steps.`
+      );
+    });
+  });
+
+  // Multi-step band controls
+  document.getElementById('runAllStepsBtn').addEventListener('click', runAllStepsSequentially);
+  document.getElementById('closeStepsBtn').addEventListener('click', () => {
+    document.getElementById('stepsPanel').hidden = true;
+  });
+
+  // Queue / SSE band controls
+  document.getElementById('toggleLogBtn').addEventListener('click', () => {
+    const log = document.getElementById('logDrawer');
+    log.hidden = !log.hidden;
+  });
+  document.getElementById('closeQueueBtn').addEventListener('click', () => {
+    document.getElementById('queuePanel').hidden = true;
+  });
+
+  // Viewport controls (Rowan-style bottom-right toolbar)
+  document.getElementById('styleToggleBtn').addEventListener('click', () => {
+    renderModeIdx = (renderModeIdx + 1) % RENDER_MODES.length;
+    document.getElementById('styleToggleLabel').textContent = RENDER_MODES[renderModeIdx].label;
+    if (activeResult) renderFrame(frameIndex);
+  });
+
+  document.getElementById('fullscreenBtn').addEventListener('click', () => {
+    const wrap = document.getElementById('viewportWrap');
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.();
+    } else {
+      wrap.requestFullscreen?.();
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (viewer) {
+      setTimeout(() => {
+        viewer.resize();
+        viewer.zoomTo();
+        viewer.render();
+      }, 120);
+    }
+  });
+
+  document.getElementById('resetViewBtn').addEventListener('click', () => {
+    if (viewer) {
+      viewer.zoomTo();
+      viewer.render();
+    }
+  });
+
+  // Scrubber & playback speed
+  document.getElementById('playBtn').addEventListener('click', togglePlay);
+  document.getElementById('scrubber').addEventListener('input', (e) => scrubTo(e.target.value));
+  document.querySelectorAll('.speed-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      updateSpeed(Number(btn.dataset.speed) || 2);
+    });
+  });
+  updateSpeed(2);
+
+  // Warning strip toggle
+  const warnToggle = document.getElementById('warningToggle');
+  warnToggle.addEventListener('click', () => {
+    const detail = document.getElementById('warningDetail');
+    const expanded = detail.hidden;
+    detail.hidden = !expanded;
+    warnToggle.setAttribute('aria-expanded', String(expanded));
+    document.getElementById('warningChevron').textContent = expanded ? '▾' : '▸';
+  });
+
+  // Interactive SVG energy chart scrubbing (bound once!)
+  const svg = document.getElementById('energySvg');
+  const scrubFromPointer = (evt) => {
+    if (!activeResult || !activeChartMeta) return;
+    const rect = svg.getBoundingClientRect();
+    const svgX = ((evt.clientX - rect.left) / Math.max(rect.width, 1)) * CHART.vbW;
+    const t = Math.max(0, Math.min(1, (svgX - CHART.left) / (CHART.right - CHART.left)));
+    scrubTo(Math.round(t * (activeResult.frames.length - 1)));
+  };
+  svg.addEventListener('pointerdown', (e) => {
+    if (!activeResult) return;
+    isScrubbingChart = true;
+    svg.setPointerCapture?.(e.pointerId);
+    scrubFromPointer(e);
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (isScrubbingChart) scrubFromPointer(e);
+  });
+  svg.addEventListener('pointerup', () => { isScrubbingChart = false; });
+  svg.addEventListener('pointercancel', () => { isScrubbingChart = false; });
+
+  // AI Chemist form & starter chips
+  document.getElementById('chatForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    askGroq();
+  });
+  bindStarterChips();
+
+  initViewer();
   fetchHealth();
 });
 
-async function fetchHealth() {
-  try {
-    const res = await fetch(`${API_BASE}/health`);
-    if (!res.ok) return;
-    const h = await res.json();
-    document.getElementById('backendPill').textContent =
-      `Backend: ${h.worker_backend} · MLIP: ${h.mlip_backend} · Queue: ${h.queue_length}`;
-  } catch {
-    document.getElementById('backendPill').textContent = 'API offline';
-  }
+function toggleAiDrawer(forceState) {
+  const drawer = document.getElementById('aiDrawer');
+  const btn = document.getElementById('aiDrawerBtn');
+  const nextOpen = typeof forceState === 'boolean' ? forceState : drawer.hidden;
+  drawer.hidden = !nextOpen;
+  btn.setAttribute('aria-expanded', String(nextOpen));
 }
 
-function setExample(el) {
-  document.getElementById('rxnInput').value = el.textContent.trim();
+function bindStarterChips() {
+  document.querySelectorAll('#aiStarters .starter-chip').forEach((chip) => {
+    chip.onclick = () => {
+      document.getElementById('chatInput').value = chip.textContent.trim();
+      askGroq();
+    };
+  });
+}
+
+async function fetchHealth() {
+  const dot = document.getElementById('backendDot');
+  const pill = document.getElementById('backendPill');
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const h = await res.json();
+    dot.className = 'dot ok';
+    pill.textContent = `${h.worker_backend} · ${h.mlip_backend} · q:${h.queue_length}`;
+  } catch {
+    dot.className = 'dot error';
+    pill.textContent = 'API offline';
+  }
 }
 
 function setStatus(msg, cls = '') {
   const el = document.getElementById('statusLine');
-  el.className = cls;
+  el.className = cls ? `status-line ${cls}` : 'status-line';
   el.innerHTML = msg;
+}
+
+function setButtonsBusy(busy) {
+  document.getElementById('simulateBtn').disabled = busy;
+  document.getElementById('decomposeBtn').disabled = busy;
+}
+
+function setExportEnabled(enabled) {
+  document.getElementById('exportMenuBtn').disabled = !enabled;
+  document.querySelectorAll('.export-strip [data-export]').forEach((b) => {
+    b.disabled = !enabled;
+  });
 }
 
 function stopActiveStreams() {
@@ -125,15 +374,14 @@ function stopActiveStreams() {
 }
 
 // ── Decomposition & Simulation Dispatch ───────────────────────────────────────
-async function handleDecomposeOrSimulate() {
+async function handleDecompose() {
   const rxn = document.getElementById('rxnInput').value.trim();
   if (!rxn) return;
   const solvent = document.getElementById('solventSelect').value || null;
 
   stopActiveStreams();
-  setStatus('<span class="spinner"></span>Analyzing reaction & decomposing elementary steps...');
-  document.getElementById('simulateBtn').disabled = true;
-  document.getElementById('decomposeBtn').disabled = true;
+  setStatus('<span class="spinner"></span>Analyzing reaction & decomposing elementary steps…');
+  setButtonsBusy(true);
 
   try {
     const res = await fetch(`${API_BASE}/api/decompose`, {
@@ -141,71 +389,136 @@ async function handleDecomposeOrSimulate() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reaction: rxn, solvent }),
     });
-    const data = await res.json();
+    const data = await safeParseJson(res);
     if (!res.ok) {
-      const errMsg = data?.detail?.error || data?.error || 'Failed to parse reaction.';
-      setStatus(`❌ ${errMsg}`, 'error');
+      const errMsg = data?.detail?.error || data?.error || `HTTP ${res.status} ${res.statusText}`;
+      setStatus(`Error: ${escapeHtml(errMsg)}`, 'error');
       return;
     }
 
     activePlan = data;
     renderPlanSteps(data);
+    setStatus(
+      `Decomposed into ${data.elementary_steps.length} elementary step(s) via ${data.source}. Select a step to simulate.`,
+      data.elementary_steps.length > 1 ? 'warn' : ''
+    );
+  } catch (e) {
+    setStatus(`Network error calling /api/decompose: ${escapeHtml(e.message)}`, 'error');
+  } finally {
+    setButtonsBusy(false);
+  }
+}
 
-    // For single-step reactions, immediately dispatch the simulation!
+async function handleSimulate() {
+  const rxn = document.getElementById('rxnInput').value.trim();
+  if (!rxn) return;
+  const solvent = document.getElementById('solventSelect').value || null;
+
+  stopActiveStreams();
+  setButtonsBusy(true);
+
+  // Fast path: explicit SMILES reaction skips LLM decomposition completely
+  if (rxn.includes('>>')) {
+    const parts = rxn.split('>>');
+    const rSmiles = (parts[0] || '').trim();
+    const pSmiles = (parts.slice(1).join('>>') || '').trim();
+    if (!rSmiles || !pSmiles) {
+      setStatus('Invalid SMILES reaction. Expected "reactants>>products".', 'error');
+      setButtonsBusy(false);
+      return;
+    }
+    try {
+      await submitSimulatePayload({
+        reaction: rxn,
+        reactant_smiles: rSmiles,
+        product_smiles: pSmiles,
+        solvent,
+        force_recompute: forceRecompute,
+      }, rSmiles + ' >> ' + pSmiles);
+    } finally {
+      setButtonsBusy(false);
+    }
+    return;
+  }
+
+  // Natural-language path: decompose via Groq LLM first
+  setStatus('<span class="spinner"></span>Parsing reaction & decomposing elementary steps…');
+  try {
+    const res = await fetch(`${API_BASE}/api/decompose`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reaction: rxn, solvent }),
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok) {
+      const errMsg = data?.detail?.error || data?.error || `HTTP ${res.status} ${res.statusText}`;
+      setStatus(`Error: ${escapeHtml(errMsg)}`, 'error');
+      return;
+    }
+    activePlan = data;
+    renderPlanSteps(data);
+
     if (data.elementary_steps.length === 1) {
       await simulateStep(data.elementary_steps[0], data.reaction_name);
     } else {
       setStatus(
-        `Decomposed into ${data.elementary_steps.length} single-TS elementary steps (${data.source}). Pick a step below or click "Run All Sequentially".`,
+        `Multi-step mechanism (${data.elementary_steps.length} single-TS steps via ${data.source}). Pick a step or click "Run All Sequentially".`,
         'warn'
       );
     }
   } catch (e) {
-    setStatus(`❌ Network error calling /api/decompose: ${e.message}`, 'error');
+    setStatus(`Network error calling /api/decompose: ${escapeHtml(e.message)}`, 'error');
   } finally {
-    document.getElementById('simulateBtn').disabled = false;
-    document.getElementById('decomposeBtn').disabled = false;
+    setButtonsBusy(false);
   }
 }
 
 function renderPlanSteps(plan) {
   const panel = document.getElementById('stepsPanel');
   const grid = document.getElementById('stepsGrid');
-  const headerMeta = document.getElementById('planMeta');
+  const meta = document.getElementById('planMeta');
   grid.innerHTML = '';
 
-  headerMeta.textContent =
-    `${plan.reaction_name} · ${plan.elementary_steps.length} step(s) · ${plan.solvent} · charge ${plan.total_charge >= 0 ? '+' : ''}${plan.total_charge} · mult ${plan.spin_multiplicity}`;
+  const chargeTxt = plan.total_charge >= 0 ? `+${plan.total_charge}` : `${plan.total_charge}`;
+  meta.textContent = `${plan.reaction_name} · ${plan.elementary_steps.length} step(s) · ${plan.solvent} · q=${chargeTxt} · mult=${plan.spin_multiplicity}`;
   document.getElementById('planRationale').textContent = plan.rationale || '';
-  document.getElementById('runAllStepsBtn').style.display = plan.elementary_steps.length > 1 ? 'inline-block' : 'none';
+  document.getElementById('runAllStepsBtn').hidden = plan.elementary_steps.length <= 1;
 
   plan.elementary_steps.forEach((step) => {
     const card = document.createElement('div');
     card.className = 'step-card';
     card.id = `step-card-${step.step_index}`;
+    const ionicTag = step.is_ionic
+      ? '<span class="pill-tag ionic">Ionic · Δ-Solv</span>'
+      : '<span class="pill-tag">Neutral</span>';
     card.innerHTML = `
-      <div class="step-tags">
-        <span class="tag">Step ${step.step_index}</span>
-        <span class="tag">${step.reaction_class.replace('_', ' ')}</span>
-        ${step.is_ionic ? '<span class="tag ionic">Ionic · Δ-Solv</span>' : '<span class="tag">Neutral</span>'}
+      <div>
+        <div class="step-card-head">
+          <span class="step-card-title">Step ${step.step_index}: ${escapeHtml(step.name)}</span>
+          ${ionicTag}
+        </div>
+        <div class="muted" style="font-size:11px;margin-top:4px;line-height:1.4;">${escapeHtml(step.description)}</div>
       </div>
-      <div class="step-card-title">${escapeHtml(step.name)}</div>
-      <div class="step-card-desc">${escapeHtml(step.description)}</div>
-      <div class="step-card-smiles">${escapeHtml(step.reactant_smiles)} &gt;&gt; ${escapeHtml(step.product_smiles)}</div>
-      <button class="btn btn-secondary btn-sm" type="button">Simulate Step ${step.step_index}</button>
+      <div>
+        <div class="step-card-smiles" style="margin-bottom:8px;">${escapeHtml(step.reactant_smiles)} &gt;&gt; ${escapeHtml(step.product_smiles)}</div>
+        <div class="step-card-foot">
+          <span class="muted">${escapeHtml(step.reaction_class.replace(/_/g, ' '))}</span>
+          <button class="link-action" type="button">Simulate Step ${step.step_index} →</button>
+        </div>
+      </div>
     `;
     card.querySelector('button').addEventListener('click', () => simulateStep(step, plan.reaction_name));
     grid.appendChild(card);
   });
 
-  panel.classList.add('visible');
+  panel.hidden = false;
 }
 
 async function runAllStepsSequentially() {
   if (!activePlan || !activePlan.elementary_steps.length) return;
   for (const step of activePlan.elementary_steps) {
-    setStatus(`<span class="spinner"></span>Running Step ${step.step_index}/${activePlan.elementary_steps.length}: ${step.name}...`);
-    const ok = await simulateStep(step, activePlan.reaction_name, /* waitCompletion */ true);
+    setStatus(`<span class="spinner"></span>Running Step ${step.step_index}/${activePlan.elementary_steps.length}: ${escapeHtml(step.name)}…`);
+    const ok = await simulateStep(step, activePlan.reaction_name, true);
     if (!ok) break;
   }
 }
@@ -217,42 +530,40 @@ async function simulateStep(step, reactionName, waitCompletion = false) {
   if (card) card.classList.add('selected');
 
   const solventOverride = document.getElementById('solventSelect').value || step.solvent;
-  const forceRecompute = document.getElementById('forceRecomputeChk').checked;
+  return await submitSimulatePayload({
+    reaction: reactionName,
+    reactant_smiles: step.reactant_smiles,
+    product_smiles: step.product_smiles,
+    total_charge: step.total_charge,
+    spin_multiplicity: step.spin_multiplicity,
+    solvent: solventOverride,
+    reaction_class: step.reaction_class,
+    is_ionic: step.is_ionic,
+    step_index: step.step_index,
+    force_recompute: forceRecompute,
+  }, step.name, waitCompletion);
+}
 
-  setStatus(`<span class="spinner"></span>Validating step "${step.name}" with RDKit Gatekeeper...`);
-
+async function submitSimulatePayload(payload, label, waitCompletion = false) {
+  setStatus(`<span class="spinner"></span>Validating "${escapeHtml(label)}" with RDKit Gatekeeper…`);
   try {
     const res = await fetch(`${API_BASE}/api/simulate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reaction: reactionName,
-        reactant_smiles: step.reactant_smiles,
-        product_smiles: step.product_smiles,
-        total_charge: step.total_charge,
-        spin_multiplicity: step.spin_multiplicity,
-        solvent: solventOverride,
-        reaction_class: step.reaction_class,
-        is_ionic: step.is_ionic,
-        step_index: step.step_index,
-        force_recompute: forceRecompute,
-      }),
+      body: JSON.stringify(payload),
     });
-
-    const data = await res.json();
+    const data = await safeParseJson(res);
 
     if (res.status === 400) {
-      setStatus(`❌ Gatekeeper rejected (${data.error_code}): ${data.error}`, 'error');
+      setStatus(`Gatekeeper rejected (${escapeHtml(data.error_code)}): ${escapeHtml(data.error)}`, 'error');
       return false;
     }
 
     if (res.status === 200) {
-      // Instant Canonical Cache Hit!
       hideQueuePanel();
       onSimulationComplete(data);
-      setStatus(
-        `⚡ Canonical cache hit · ${data.frame_count} frames · barrier ${data.barrier_kcal.toFixed(2)} kcal/mol (${data.solvent})`
-      );
+      const prefix = data.is_barrierless ? 'Barrierless' : `Ea ${data.barrier_kcal.toFixed(2)} kcal/mol`;
+      setStatus(`Cache hit · ${data.frame_count} frames · ${prefix} · ΔE ${fmtSigned(data.reaction_energy_kcal)} kcal/mol (${data.solvent})`);
       return true;
     }
 
@@ -263,10 +574,10 @@ async function simulateStep(step, reactionName, waitCompletion = false) {
       return await connectSSEWithFallback(data.job_id, waitCompletion);
     }
 
-    setStatus(`❌ Unexpected API response (${res.status}): ${data.error || 'unknown error'}`, 'error');
+    setStatus(`Unexpected response (${res.status}): ${escapeHtml(data.error || 'unknown error')}`, 'error');
     return false;
   } catch (e) {
-    setStatus(`❌ Connection error: ${e.message}`, 'error');
+    setStatus(`Connection error: ${escapeHtml(e.message)}`, 'error');
     return false;
   }
 }
@@ -274,24 +585,26 @@ async function simulateStep(step, reactionName, waitCompletion = false) {
 // ── GPU Waiting Room & Real SSE + Last-Event-ID + Polling Fallback ────────────
 function showQueuePanel(accepted) {
   const panel = document.getElementById('queuePanel');
-  panel.classList.add('visible');
+  panel.hidden = false;
   document.getElementById('logDrawer').textContent = '';
+  document.getElementById('queueDot').className = 'dot pulse';
   document.getElementById('queueWorkerTag').textContent =
-    `worker: ${accepted.worker_backend} · cache: ${accepted.cache_key.slice(0, 12)}…`;
+    `${accepted.worker_backend} · ${accepted.cache_key.slice(0, 10)}…`;
   document.getElementById('queueTitle').textContent =
     `Position #${accepted.queue_position} in GPU queue...`;
-  document.getElementById('queueSub').textContent = `Job ${accepted.job_id.slice(0, 10)} · SSE stream connecting...`;
-  updateProgressUI('queued', 0, `Position #${accepted.queue_position} in GPU queue...`);
+  document.getElementById('queueSub').textContent = `job ${accepted.job_id.slice(0, 8)} · connecting SSE`;
+  updateProgressUI('queued', 0, `Position #${accepted.queue_position} in GPU queue...`, accepted.queue_position);
 
   jobStartMs = Date.now();
+  if (elapsedTimer) clearInterval(elapsedTimer);
   elapsedTimer = setInterval(() => {
     const sec = ((Date.now() - jobStartMs) / 1000).toFixed(1);
-    document.getElementById('elapsedLabel').textContent = `${sec}s elapsed`;
+    document.getElementById('elapsedLabel').textContent = `${sec}s`;
   }, 200);
 }
 
 function hideQueuePanel() {
-  document.getElementById('queuePanel').classList.remove('visible');
+  document.getElementById('queuePanel').hidden = true;
   if (elapsedTimer) {
     clearInterval(elapsedTimer);
     elapsedTimer = null;
@@ -299,24 +612,36 @@ function hideQueuePanel() {
 }
 
 function updateProgressUI(stage, pct, message, queuePos = 0) {
-  document.getElementById('progressFill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  document.getElementById('progressPct').textContent = `${pct}%`;
-  document.getElementById('progressLabel').textContent = message;
+  const clamped = Math.max(0, Math.min(100, pct || 0));
+  document.getElementById('progressFill').style.width = `${clamped}%`;
+  document.getElementById('progressPct').textContent = `${clamped}%`;
+  document.getElementById('progressLabel').textContent = message || '';
 
-  if (queuePos > 0) {
-    document.getElementById('queueTitle').textContent = `Position #${queuePos} in GPU queue...`;
-  } else if (stage === 'done') {
+  const qDot = document.getElementById('queueDot');
+  if (stage === 'done') {
+    qDot.className = 'dot ok';
     document.getElementById('queueTitle').textContent = 'Simulation Complete';
   } else if (stage === 'failed') {
+    qDot.className = 'dot error';
     document.getElementById('queueTitle').textContent = 'Simulation Failed';
+  } else if (queuePos > 0) {
+    qDot.className = 'dot pulse';
+    document.getElementById('queueTitle').textContent = `Position #${queuePos} in GPU queue...`;
   } else {
-    document.getElementById('queueTitle').textContent = `Running: ${stage.replace('_', ' ')}`;
+    qDot.className = 'dot pulse';
+    document.getElementById('queueTitle').textContent = `Running: ${(stage || '').replace(/_/g, ' ')}`;
   }
 
   const activeIdx = STAGE_ORDER.findIndex((s) => s.key === stage);
   const strip = document.getElementById('stageChips');
   strip.innerHTML = '';
   STAGE_ORDER.forEach((s, idx) => {
+    if (idx > 0) {
+      const arrow = document.createElement('span');
+      arrow.className = 'stage-arrow';
+      arrow.textContent = '→';
+      strip.appendChild(arrow);
+    }
     const chip = document.createElement('span');
     chip.className = 'stage-chip';
     if (stage === 'done' || (activeIdx >= 0 && idx < activeIdx)) chip.classList.add('done');
@@ -326,12 +651,11 @@ function updateProgressUI(stage, pct, message, queuePos = 0) {
   });
 
   const log = document.getElementById('logDrawer');
-  const line = `[${new Date().toISOString().slice(11, 19)}] [${stage}] (${pct}%) ${message}\n`;
-  log.textContent += line;
+  log.textContent += `[${new Date().toISOString().slice(11, 19)}] [${stage}] (${clamped}%) ${message}\n`;
   log.scrollTop = log.scrollHeight;
 }
 
-function connectSSEWithFallback(jobId, waitCompletion) {
+function connectSSEWithFallback(jobId, _waitCompletion) {
   return new Promise((resolve) => {
     let settled = false;
     let sseRetries = 0;
@@ -340,12 +664,13 @@ function connectSSEWithFallback(jobId, waitCompletion) {
       if (settled) return;
       settled = true;
       stopActiveStreams();
+      fetchHealth();
       resolve(ok);
     }
 
     function startPollingFallback() {
       if (pollTimer || settled) return;
-      document.getElementById('queueSub').textContent = 'Polling fallback active (GET /api/jobs/:id)';
+      document.getElementById('queueSub').textContent = 'polling /api/jobs';
       pollTimer = setInterval(async () => {
         try {
           const r = await fetch(`${API_BASE}/api/jobs/${jobId}`);
@@ -356,11 +681,11 @@ function connectSSEWithFallback(jobId, waitCompletion) {
             onSimulationComplete(job.result);
             finish(true);
           } else if (job.status === 'failed') {
-            setStatus(`❌ ${job.error || 'Simulation failed'}`, 'error');
+            setStatus(`Simulation failed: ${escapeHtml(job.error || 'unknown error')}`, 'error');
             finish(false);
           }
         } catch {
-          // keep retrying gently
+          // retry silently
         }
       }, 900);
     }
@@ -370,7 +695,7 @@ function connectSSEWithFallback(jobId, waitCompletion) {
       const url = `${API_BASE}/api/jobs/${jobId}/stream?last_event_id=${encodeURIComponent(lastEventId)}`;
       const es = new EventSource(url);
       activeEventSource = es;
-      document.getElementById('queueSub').textContent = `Live SSE stream (resume cursor: ${lastEventId})`;
+      document.getElementById('queueSub').textContent = `SSE cursor ${lastEventId}`;
 
       const handleEvent = (ev) => {
         if (ev.lastEventId) lastEventId = ev.lastEventId;
@@ -384,7 +709,7 @@ function connectSSEWithFallback(jobId, waitCompletion) {
       es.addEventListener('completed', handleEvent);
       es.addEventListener('failed', handleEvent);
 
-      es.addEventListener('terminal', async (ev) => {
+      es.addEventListener('terminal', async () => {
         es.close();
         try {
           const r = await fetch(`${API_BASE}/api/jobs/${jobId}`);
@@ -393,11 +718,11 @@ function connectSSEWithFallback(jobId, waitCompletion) {
             onSimulationComplete(job.result);
             finish(true);
           } else {
-            setStatus(`❌ ${job.error || 'Simulation failed'}`, 'error');
+            setStatus(`Simulation failed: ${escapeHtml(job.error || 'unknown error')}`, 'error');
             finish(false);
           }
         } catch (err) {
-          setStatus(`❌ Failed retrieving completed job payload: ${err.message}`, 'error');
+          setStatus(`Failed fetching job result: ${escapeHtml(err.message)}`, 'error');
           finish(false);
         }
       });
@@ -416,10 +741,6 @@ function connectSSEWithFallback(jobId, waitCompletion) {
 
     if (typeof EventSource !== 'undefined') openSSE();
     else startPollingFallback();
-
-    if (!waitCompletion) {
-      // Still resolves when job finishes so callers can await cleanly.
-    }
   });
 }
 
@@ -428,6 +749,7 @@ function onSimulationComplete(result) {
   activeResult = result;
   cameraInitialized = false;
   frameIndex = 0;
+  activeBondPairs = detectDynamicBondPairs(result);
 
   if (elapsedTimer) {
     clearInterval(elapsedTimer);
@@ -437,69 +759,163 @@ function onSimulationComplete(result) {
   const freq = result.frequency_report || {};
   const ep = result.endpoint_check || {};
   const isBarrierless = Boolean(result.is_barrierless);
-  const label = result.reaction_label || (isBarrierless ? 'Barrierless / Spontaneous (No Saddle Point)' : (freq.verified_ts ? 'Verified TS Saddle Point' : 'Unverified TS Candidate'));
-  const imagText = freq.primary_imaginary_cm1 != null ? `ν_imag = ${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹` : 'no imag';
-  const projText = freq.reacting_atom_fraction != null
-    ? ` · rxn-mode ${Math.round(freq.reacting_atom_fraction * 100)}%`
-    : '';
+  const label = result.reaction_label || (
+    isBarrierless
+      ? 'Barrierless / Spontaneous (No Saddle Point)'
+      : (freq.verified_ts ? 'Verified TS Saddle Point' : 'Unverified TS Candidate')
+  );
 
+  // Status line summary
   if (isBarrierless) {
     setStatus(
-      `✓ ${label} · ${result.frame_count} frames · Ea ≈ ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol`,
-      ''
+      `${label} · ${result.frame_count} frames · Eₐ ≈ ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol`
     );
   } else {
+    const imagTxt = freq.primary_imaginary_cm1 != null ? `ν_imag ${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹` : 'no imag';
     setStatus(
-      `✓ ${label} · ${result.frame_count} frames · ${result.symbols.length} atoms · ${result.lane_used} · ${imagText} · Ea = ${result.barrier_kcal.toFixed(2)} kcal/mol`,
+      `${label} · ${result.frame_count} frames · ${imagTxt} · Eₐ = ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol`,
       freq.verified_ts && ep.verified ? '' : 'warn'
     );
   }
 
-  // Telemetry pills
-  const strip = document.getElementById('telemetryStrip');
-  strip.innerHTML = `
-    <span class="tag ${isBarrierless ? 'verified' : (freq.verified_ts ? 'verified' : 'warn')}">${escapeHtml(label)}</span>
-    ${isBarrierless
-      ? '<span class="tag verified">No Saddle Point (Spontaneous)</span>'
-      : `<span class="tag ${freq.verified_ts ? 'verified' : 'warn'}">TS Freq: ${imagText} (${freq.imaginary_count || 0} imag)${projText}</span>`}
-    <span class="tag ${ep.verified ? 'verified' : 'warn'}">Endpoints: ${ep.verified ? 'Verified R↔P' : 'Mismatch'}</span>
-    <span class="tag">Lane: ${result.lane_used}</span>
-    <span class="tag">Solvation: ${result.solvation_mode}</span>
-    <span class="tag">AAM: ${result.mapping_method} (${Math.round((result.mapping_confidence || 0) * 100)}%)</span>
-    <span class="tag">Ea: ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV)</span>
-    <span class="tag">ΔE_rxn: ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol</span>
-    ${result.cache_hit ? '<span class="tag verified">Cache Hit</span>' : ''}
-  `;
-
-  if (result.warnings && result.warnings.length) {
-    const warnEl = document.getElementById('resultWarnings');
-    warnEl.style.display = 'block';
-    warnEl.textContent = '⚠ ' + result.warnings.join(' | ');
+  // Viewport top-left classification badge
+  const badge = document.getElementById('tsClassBadge');
+  const badgeDot = document.getElementById('tsClassDot');
+  badge.hidden = false;
+  document.getElementById('tsClassText').textContent = label;
+  if (isBarrierless) {
+    badge.className = 'glass-pill warn';
+    badgeDot.className = 'dot warn';
+  } else if (freq.verified_ts) {
+    badge.className = 'glass-pill ok';
+    badgeDot.className = 'dot ok';
   } else {
-    document.getElementById('resultWarnings').style.display = 'none';
+    badge.className = 'glass-pill err';
+    badgeDot.className = 'dot error';
   }
 
+  document.getElementById('viewportEmpty').hidden = true;
+  document.getElementById('frameTag').hidden = false;
+
+  // Right-rail KPIs
+  document.getElementById('kpiEa').textContent = isBarrierless ? '≈ 0.00' : result.barrier_kcal.toFixed(2);
+  document.getElementById('kpiEaEv').textContent = `${result.barrier_ev.toFixed(3)} eV`;
+  document.getElementById('kpiDe').textContent = fmtSigned(result.reaction_energy_kcal);
+  const deEv = result.reaction_energy_kcal / 23.0605;
+  document.getElementById('kpiDeEv').textContent = `${fmtSigned(deEv)} eV`;
+
+  // Telemetry rows
+  const telFreq = document.getElementById('telFreq');
+  if (isBarrierless) {
+    telFreq.textContent = 'No saddle point';
+    telFreq.className = 'warn';
+  } else if (freq.primary_imaginary_cm1 != null) {
+    telFreq.textContent = `${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹ (${freq.imaginary_count || 0} imag)`;
+    telFreq.className = freq.verified_ts ? 'ok' : 'warn';
+  } else {
+    telFreq.textContent = 'None found';
+    telFreq.className = 'err';
+  }
+
+  const telMode = document.getElementById('telMode');
+  if (isBarrierless) {
+    telMode.textContent = 'Constrained scan';
+    telMode.className = '';
+  } else if (freq.reacting_atom_fraction != null) {
+    const kePct = Math.round(freq.reacting_atom_fraction * 100);
+    const projTxt = freq.reacting_bond_projection != null ? ` · proj ${freq.reacting_bond_projection.toFixed(2)}` : '';
+    telMode.textContent = `${kePct}% rxn KE${projTxt}`;
+    telMode.className = freq.spectator_mode_rejected ? 'err' : (kePct >= 40 ? 'ok' : 'warn');
+  } else {
+    telMode.textContent = '—';
+    telMode.className = '';
+  }
+
+  const telIrc = document.getElementById('telIrc');
+  telIrc.textContent = ep.verified ? 'Verified R ↔ P' : `Mismatch (${ep.backward_matches}/${ep.forward_matches})`;
+  telIrc.className = ep.verified ? 'ok' : 'warn';
+
+  document.getElementById('telLane').textContent = result.lane_used.replace(/_/g, ' ');
+  document.getElementById('telSolv').textContent = `${result.solvent} · ${result.solvation_mode.replace(/_/g, ' ')}`;
+  document.getElementById('telAam').textContent = `${result.mapping_method || 'n/a'} (${Math.round((result.mapping_confidence || 0) * 100)}%)`;
+
+  const telCache = document.getElementById('telCache');
+  telCache.textContent = result.cache_hit ? 'SHA-256 Hit' : `Computed (${(result.compute_time_s || 0).toFixed(1)}s)`;
+  telCache.className = result.cache_hit ? 'ok' : '';
+
+  // Warnings strip
+  const warnStrip = document.getElementById('warningStrip');
+  const warnDetail = document.getElementById('warningDetail');
+  if (result.warnings && result.warnings.length) {
+    warnStrip.hidden = false;
+    document.getElementById('warningHeadline').textContent = `⚠ ${result.warnings.length} pipeline notice(s)`;
+    warnDetail.innerHTML = result.warnings.map((w) => `• ${escapeHtml(w)}`).join('<br />');
+    warnDetail.hidden = true;
+    document.getElementById('warningToggle').setAttribute('aria-expanded', 'false');
+    document.getElementById('warningChevron').textContent = '▸';
+  } else {
+    warnStrip.hidden = true;
+  }
+
+  // Element swatch bar
   buildLegend(result.symbols);
-  document.getElementById('viewerPanel').classList.add('visible');
-  document.getElementById('energyPanel').classList.add('visible');
-  document.getElementById('chatPanel').classList.add('visible');
 
+  // Scrubber & TS saddle pin
   const scrubber = document.getElementById('scrubber');
-  scrubber.max = Math.max(0, result.frames.length - 1);
+  const maxIdx = Math.max(0, result.frames.length - 1);
+  scrubber.disabled = false;
+  scrubber.max = maxIdx;
   scrubber.value = 0;
+  document.getElementById('playBtn').disabled = false;
+  setExportEnabled(true);
 
-  initViewer();
-  drawEnergyProfile(result);
+  const tsPin = document.getElementById('tsSaddlePin');
+  if (!isBarrierless && maxIdx > 0) {
+    const pct = (Math.min(Math.max(result.ts_frame_index || 0, 0), maxIdx) / maxIdx) * 100;
+    tsPin.style.left = `${pct}%`;
+    tsPin.hidden = false;
+  } else {
+    tsPin.hidden = true;
+  }
+
+  // Update AI Chemist context & starter chips
+  updateAiContext(result);
+
+  // Ensure viewer exists and render
+  if (!viewer) initViewer();
+  viewer.resize();
+  drawEnergyProfileSVG(result);
   startPlayback();
 }
 
+function detectDynamicBondPairs(result) {
+  const framesV2 = result.bonds_v2 || [];
+  if (!framesV2.length) return [];
+  const pairStats = new Map();
+  framesV2.forEach((frameBonds) => {
+    (frameBonds || []).forEach((b) => {
+      if (b.status === 'partial' || b.kind === 'forming' || b.kind === 'breaking') {
+        const key = `${Math.min(b.i, b.j)}-${Math.max(b.i, b.j)}`;
+        const prev = pairStats.get(key) || { i: b.i, j: b.j, kind: b.kind, count: 0 };
+        prev.count += 1;
+        if (b.kind === 'forming' || b.kind === 'breaking') prev.kind = b.kind;
+        pairStats.set(key, prev);
+      }
+    });
+  });
+  return [...pairStats.values()]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 3);
+}
+
+// ── Rowan-Style 3Dmol.js Rendering ────────────────────────────────────────────
 function initViewer() {
   const el = document.getElementById('viewer');
   el.innerHTML = '';
   viewer = $3Dmol.createViewer(el, {
-    backgroundColor: '#020206',
-    antialias: !IS_MOBILE,
-    preserveDrawingBuffer: true, // REQUIRED for canvas.captureStream(), MP4/WebM & GIF export!
+    backgroundColor: VIEWPORT_BG,
+    antialias: !isMobile,
+    preserveDrawingBuffer: true, // REQUIRED for video/GIF WebGL capture
   });
 }
 
@@ -511,6 +927,23 @@ function buildXYZ(positions, symbols) {
   return xyz;
 }
 
+function getPerpUnit(p1, p2) {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const dz = p2.z - p1.z;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const ux = dx / len, uy = dy / len, uz = dz / len;
+  // Choose reference vector not parallel to u
+  const rx = Math.abs(uz) < 0.9 ? 0 : 0;
+  const ry = Math.abs(uz) < 0.9 ? 0 : 1;
+  const rz = Math.abs(uz) < 0.9 ? 1 : 0;
+  let cx = uy * rz - uz * ry;
+  let cy = uz * rx - ux * rz;
+  let cz = ux * ry - uy * rx;
+  const clen = Math.hypot(cx, cy, cz) || 1;
+  return { x: cx / clen, y: cy / clen, z: cz / clen };
+}
+
 function addDashedCylinder(p1, p2, radius, color, opacity, segments) {
   const dx = p2.x - p1.x;
   const dy = p2.y - p1.y;
@@ -518,7 +951,7 @@ function addDashedCylinder(p1, p2, radius, color, opacity, segments) {
   const step = 1.0 / (segments * 2 - 1);
   for (let s = 0; s < segments; s++) {
     const t0 = s * 2 * step;
-    const t1 = Math.min(1.0, t0 + step * 1.05);
+    const t1 = Math.min(1.0, t0 + step * 1.02);
     viewer.addCylinder({
       start: { x: p1.x + dx * t0, y: p1.y + dy * t0, z: p1.z + dz * t0 },
       end:   { x: p1.x + dx * t1, y: p1.y + dy * t1, z: p1.z + dz * t1 },
@@ -539,6 +972,7 @@ function renderFrame(idx) {
   const positions = frames[safeIdx];
   const bondsV2 = (activeResult.bonds_v2 && activeResult.bonds_v2[safeIdx]) || null;
   const bondsLegacy = (activeResult.bonds && activeResult.bonds[safeIdx]) || [];
+  const mode = RENDER_MODES[renderModeIdx].key;
 
   viewer.removeAllModels();
   viewer.removeAllShapes();
@@ -547,65 +981,69 @@ function renderFrame(idx) {
   viewer.addModel(xyz, 'xyz');
   viewer.setStyle({}, { sphere: { radius: 0 } });
 
-  const sphereRes = IS_MOBILE ? 10 : 18;
+  const sphereRes = isMobile ? 12 : 22;
   symbols.forEach((sym, i) => {
+    const st = ELEMENT_STYLE[sym] || ELEMENT_STYLE.default;
+    const rad = mode === 'spacefill' ? st.vdw : mode === 'stick' ? 0.125 : st.radius;
     viewer.setStyle(
       { index: i },
       {
         sphere: {
-          radius: ATOM_RADII[sym] || 0.38,
-          color: ELEMENT_COLORS[sym] || ELEMENT_COLORS.default,
+          radius: rad,
+          color: st.color,
           quality: sphereRes,
         },
       }
     );
   });
 
-  if (bondsV2 && bondsV2.length) {
-    const dashCount = IS_MOBILE ? 4 : 7;
-    bondsV2.forEach((b) => {
-      const p1 = { x: positions[b.i][0], y: positions[b.i][1], z: positions[b.i][2] };
-      const p2 = { x: positions[b.j][0], y: positions[b.j][1], z: positions[b.j][2] };
+  if (mode !== 'spacefill') {
+    const dashCount = isMobile ? 4 : 7;
+    if (bondsV2 && bondsV2.length) {
+      bondsV2.forEach((b) => {
+        const p1 = { x: positions[b.i][0], y: positions[b.i][1], z: positions[b.i][2] };
+        const p2 = { x: positions[b.j][0], y: positions[b.j][1], z: positions[b.j][2] };
 
-      if (b.status === 'solid') {
-        const order = Math.max(1, Math.round(b.order));
-        const baseR = order === 1 ? 0.11 : order === 2 ? 0.085 : 0.068;
-        const color = '#5e8f85';
-        if (order === 1) {
-          viewer.addCylinder({ start: p1, end: p2, radius: baseR, color, fromCap: 1, toCap: 1 });
-        } else {
-          const offsets = order === 2 ? [-0.085, 0.085] : [-0.11, 0, 0.11];
-          const dx = p2.x - p1.x;
-          const dy = p2.y - p1.y;
-          const len = Math.hypot(dx, dy) || 1;
-          offsets.forEach((off) => {
-            const ox = (-dy / len) * off;
-            const oy = (dx / len) * off;
-            viewer.addCylinder({
-              start: { x: p1.x + ox, y: p1.y + oy, z: p1.z },
-              end: { x: p2.x + ox, y: p2.y + oy, z: p2.z },
-              radius: baseR,
-              color,
-              fromCap: 1,
-              toCap: 1,
+        if (b.status === 'solid') {
+          const order = Math.max(1, Math.round(b.order));
+          const baseR = mode === 'stick'
+            ? (order === 1 ? 0.125 : order === 2 ? 0.088 : 0.068)
+            : (order === 1 ? 0.078 : order === 2 ? 0.056 : 0.044);
+
+          if (order === 1) {
+            viewer.addCylinder({ start: p1, end: p2, radius: baseR, color: SOLID_BOND_COLOR, fromCap: 1, toCap: 1 });
+          } else {
+            const perp = getPerpUnit(p1, p2);
+            const offsets = order === 2 ? [-0.08, 0.08] : [-0.105, 0, 0.105];
+            offsets.forEach((off) => {
+              const ox = perp.x * off, oy = perp.y * off, oz = perp.z * off;
+              viewer.addCylinder({
+                start: { x: p1.x + ox, y: p1.y + oy, z: p1.z + oz },
+                end:   { x: p2.x + ox, y: p2.y + oy, z: p2.z + oz },
+                radius: baseR,
+                color: SOLID_BOND_COLOR,
+                fromCap: 1,
+                toCap: 1,
+              });
             });
-          });
+          }
+        } else {
+          // Alvarez dual-threshold partial / forming-breaking bond -> dashed translucent cylinder
+          const partialColor =
+            b.kind === 'breaking' ? BREAKING_COLOR : b.kind === 'forming' ? FORMING_COLOR : PARTIAL_COLOR;
+          const opacity = Math.max(0.55, Math.min(0.95, (b.strength || 0.6) + 0.18));
+          const rad = Math.max(0.052, 0.075 * Math.max(0.7, b.strength || 0.7));
+          addDashedCylinder(p1, p2, rad, partialColor, opacity, dashCount);
         }
-      } else {
-        // Dual-threshold partial / forming-breaking bond -> dashed translucent cylinder!
-        const partialColor =
-          b.kind === 'breaking' ? '#ff6b6b' : b.kind === 'forming' ? '#00f5c4' : '#ffb347';
-        const opacity = Math.max(0.28, Math.min(0.92, b.strength || 0.55));
-        const rad = Math.max(0.055, 0.095 * (b.strength || 0.6));
-        addDashedCylinder(p1, p2, rad, partialColor, opacity, dashCount);
-      }
-    });
-  } else {
-    bondsLegacy.forEach(([i, j]) => {
-      const p1 = { x: positions[i][0], y: positions[i][1], z: positions[i][2] };
-      const p2 = { x: positions[j][0], y: positions[j][1], z: positions[j][2] };
-      viewer.addCylinder({ start: p1, end: p2, radius: 0.11, color: '#5e8f85', fromCap: 1, toCap: 1 });
-    });
+      });
+    } else {
+      const baseR = mode === 'stick' ? 0.125 : 0.078;
+      bondsLegacy.forEach(([i, j]) => {
+        const p1 = { x: positions[i][0], y: positions[i][1], z: positions[i][2] };
+        const p2 = { x: positions[j][0], y: positions[j][1], z: positions[j][2] };
+        viewer.addCylinder({ start: p1, end: p2, radius: baseR, color: SOLID_BOND_COLOR, fromCap: 1, toCap: 1 });
+      });
+    }
   }
 
   if (!cameraInitialized) {
@@ -614,22 +1052,47 @@ function renderFrame(idx) {
   }
   viewer.render();
 
-  const tsTag = safeIdx === activeResult.ts_frame_index ? ' · TS' : '';
-  document.getElementById('frameCounter').textContent = `${safeIdx + 1}/${frames.length}${tsTag}`;
+  const isTs = !activeResult.is_barrierless && safeIdx === activeResult.ts_frame_index;
+  document.getElementById('frameCounter').textContent = `${safeIdx + 1}/${frames.length}${isTs ? ' TS' : ''}`;
+  document.getElementById('frameTag').textContent = `Frame ${safeIdx + 1} / ${frames.length}${isTs ? ' · TS Saddle' : ''}`;
   document.getElementById('scrubber').value = safeIdx;
-  highlightEnergyCursor(safeIdx);
+
+  // Live bond distance readout for dynamic reacting pairs
+  updateBondDistanceReadout(positions, symbols);
+  updateEnergyCursorSVG(safeIdx);
 }
 
-// ── rAF Playback Loop with Mobile 30 FPS Cap ──────────────────────────────────
+function updateBondDistanceReadout(positions, symbols) {
+  const el = document.getElementById('bondDistReadout');
+  if (!activeBondPairs.length) {
+    el.hidden = true;
+    return;
+  }
+  const chunks = activeBondPairs.map((pair) => {
+    const a = positions[pair.i], b = positions[pair.j];
+    const dist = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const cls = pair.kind === 'breaking' ? 'swatch-break' : pair.kind === 'forming' ? 'swatch-form' : '';
+    return `<span class="${cls}">${symbols[pair.i]}–${symbols[pair.j]}</span> ${dist.toFixed(2)} Å`;
+  });
+  el.innerHTML = chunks.join(' <span class="muted">·</span> ');
+  el.hidden = false;
+}
+
+// ── Playback Loop with Resize-Reactive Mobile 30 FPS Cap ──────────────────────
+function setPlayButtonUI(playing) {
+  document.getElementById('playIcon').hidden = playing;
+  document.getElementById('pauseIcon').hidden = !playing;
+}
+
 function startPlayback() {
   isPlaying = true;
-  document.getElementById('playBtn').textContent = '⏸';
+  setPlayButtonUI(true);
   lastAnimTick = 0;
   if (rafId) cancelAnimationFrame(rafId);
 
   const loop = (ts) => {
     if (!isPlaying || !activeResult) return;
-    const minInterval = Math.max(currentFrameDelayMs, MIN_RENDER_INTERVAL_MS);
+    const minInterval = Math.max(currentFrameDelayMs, minRenderIntervalMs);
     if (ts - lastAnimTick >= minInterval) {
       lastAnimTick = ts;
       renderFrame(frameIndex);
@@ -645,151 +1108,130 @@ function togglePlay() {
   if (isPlaying) {
     isPlaying = false;
     if (rafId) cancelAnimationFrame(rafId);
-    document.getElementById('playBtn').textContent = '▶';
+    setPlayButtonUI(false);
   } else {
     startPlayback();
   }
 }
 
 function scrubTo(val) {
+  if (!activeResult) return;
   isPlaying = false;
   if (rafId) cancelAnimationFrame(rafId);
-  document.getElementById('playBtn').textContent = '▶';
-  frameIndex = parseInt(val, 10) || 0;
+  setPlayButtonUI(false);
+  frameIndex = Math.max(0, Math.min(activeResult.frames.length - 1, parseInt(val, 10) || 0));
   renderFrame(frameIndex);
 }
 
-function updateSpeed(val) {
-  document.getElementById('speedLabel').textContent = val;
-  currentFrameDelayMs = Math.round(900 / (parseInt(val, 10) + 1));
+function updateSpeed(mult) {
+  speedMultiplier = mult;
+  // 1x -> 220ms, 2x -> 110ms, 5x -> 50ms, 10x -> 28ms (clamped to minRenderIntervalMs)
+  currentFrameDelayMs = Math.max(24, Math.round(220 / Math.max(mult, 1)));
 }
 
 function buildLegend(symbols) {
   const unique = [...new Set(symbols)].sort();
   const legend = document.getElementById('legend');
-  legend.innerHTML = '<span class="panel-label">Elements</span>';
+  legend.innerHTML = '<span class="muted">Elements:</span>';
   unique.forEach((sym) => {
+    const st = ELEMENT_STYLE[sym] || ELEMENT_STYLE.default;
     const item = document.createElement('span');
-    item.className = 'legend-item';
-    item.innerHTML = `<span class="legend-dot" style="background:${ELEMENT_COLORS[sym] || ELEMENT_COLORS.default}"></span>${sym}`;
+    item.className = 'elem-item';
+    item.innerHTML = `<span class="elem-dot" style="background:${st.color}"></span>${sym}`;
     legend.appendChild(item);
   });
-  legend.innerHTML += `
-    <span class="legend-item" style="margin-left:auto"><span class="legend-dash"></span>Forming (1.15–1.40 R)</span>
-    <span class="legend-item"><span class="legend-dash breaking"></span>Breaking (1.15–1.40 R)</span>
-  `;
 }
 
-// ── Energy Profile Canvas (Gas vs. Solvated kcal/mol) ─────────────────────────
-function drawEnergyProfile(result) {
-  const canvas = document.getElementById('energyCanvas');
-  const dpr = window.devicePixelRatio || 1;
-  const W = Math.max(300, canvas.parentElement.clientWidth - 44);
-  const H = 190;
-  canvas.width = W * dpr;
-  canvas.height = H * dpr;
-  canvas.style.width = `${W}px`;
-  canvas.style.height = `${H}px`;
-
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, W, H);
-
+// ── Interactive SVG Energy Profile (Gas vs. Solvated) ─────────────────────────
+function drawEnergyProfileSVG(result) {
   const gas = result.energies_gas_kcal || [];
   const solv = result.energies_solvated_kcal || gas;
   const all = gas.concat(solv);
-  const minE = Math.min(...all);
-  const maxE = Math.max(...all);
+  if (!all.length) return;
+
+  const rawMin = Math.min(...all);
+  const rawMax = Math.max(...all);
+  const padVal = Math.max(0.5, (rawMax - rawMin) * 0.08);
+  const minE = rawMin - padVal;
+  const maxE = rawMax + padVal;
   const span = maxE - minE || 1;
-  const pad = { top: 24, right: 18, bottom: 26, left: 58 };
-  const pw = W - pad.left - pad.right;
-  const ph = H - pad.top - pad.bottom;
+  const pw = CHART.right - CHART.left;
+  const ph = CHART.bottom - CHART.top;
 
-  const ex = (i) => pad.left + (i / Math.max(gas.length - 1, 1)) * pw;
-  const ey = (e) => pad.top + ph - ((e - minE) / span) * ph;
+  const ex = (i, len) => CHART.left + (i / Math.max(len - 1, 1)) * pw;
+  const ey = (e) => CHART.bottom - ((e - minE) / span) * ph;
 
-  // Baseline zero axis
+  activeChartMeta = { gas, solv, minE, maxE, span, pw, ph, ex, ey };
+
+  // Gridlines
+  const grid = document.getElementById('chartGrid');
+  grid.innerHTML = '';
+  for (let g = 0; g <= 4; g++) {
+    const y = CHART.top + (g / 4) * ph;
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', CHART.left);
+    line.setAttribute('x2', CHART.right);
+    line.setAttribute('y1', y);
+    line.setAttribute('y2', y);
+    line.setAttribute('stroke', '#e2ddd2');
+    line.setAttribute('stroke-width', '1');
+    grid.appendChild(line);
+  }
+
+  // Zero reference line when spanning 0
+  const zeroLine = document.getElementById('zeroAxisLine');
   if (minE < 0 && maxE > 0) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.beginPath();
-    ctx.moveTo(pad.left, ey(0));
-    ctx.lineTo(W - pad.right, ey(0));
-    ctx.stroke();
+    const zy = ey(0);
+    zeroLine.setAttribute('y1', zy);
+    zeroLine.setAttribute('y2', zy);
+    zeroLine.removeAttribute('hidden');
+  } else {
+    zeroLine.setAttribute('hidden', '');
   }
 
-  // Gas curve (dashed slate)
-  if (gas.length > 1) {
-    ctx.beginPath();
-    ctx.setLineDash([5, 4]);
-    gas.forEach((e, i) => (i === 0 ? ctx.moveTo(ex(i), ey(e)) : ctx.lineTo(ex(i), ey(e))));
-    ctx.strokeStyle = '#7b8aa8';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+  document.getElementById('chartYMax').textContent = maxE.toFixed(1);
+  document.getElementById('chartYMid').textContent = ((maxE + minE) / 2).toFixed(1);
+  document.getElementById('chartYMin').textContent = minE.toFixed(1);
+  document.getElementById('chartEmptyText').setAttribute('hidden', '');
 
-  // Solvated curve (solid accent)
-  if (solv.length > 1) {
-    ctx.beginPath();
-    solv.forEach((e, i) => (i === 0 ? ctx.moveTo(ex(i), ey(e)) : ctx.lineTo(ex(i), ey(e))));
-    ctx.strokeStyle = '#00f5c4';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-  }
+  const buildPath = (arr) => arr.map((e, i) => `${i === 0 ? 'M' : 'L'}${ex(i, arr.length).toFixed(1)},${ey(e).toFixed(1)}`).join(' ');
+  document.getElementById('gasCurvePath').setAttribute('d', gas.length > 1 ? buildPath(gas) : '');
+  document.getElementById('solvCurvePath').setAttribute('d', solv.length > 1 ? buildPath(solv) : '');
 
-  // TS marker (only draw saddle-point marker when NOT barrierless!)
-  if (!result.is_barrierless) {
+  const tsDot = document.getElementById('chartTsDot');
+  if (!result.is_barrierless && solv.length > 1) {
     const tsIdx = Math.min(Math.max(result.ts_frame_index || 0, 0), solv.length - 1);
-    ctx.beginPath();
-    ctx.arc(ex(tsIdx), ey(solv[tsIdx]), 5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ff4d6d';
-    ctx.fill();
+    tsDot.setAttribute('cx', ex(tsIdx, solv.length).toFixed(1));
+    tsDot.setAttribute('cy', ey(solv[tsIdx]).toFixed(1));
+    tsDot.removeAttribute('hidden');
+  } else {
+    tsDot.setAttribute('hidden', '');
   }
 
-  ctx.fillStyle = '#78809a';
-  ctx.font = '10px "Space Mono", monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(`${maxE.toFixed(1)}`, pad.left - 8, pad.top + 4);
-  ctx.fillText(`${minE.toFixed(1)}`, pad.left - 8, pad.top + ph);
-  ctx.textAlign = 'left';
-  ctx.fillText('kcal/mol', 4, pad.top - 8);
-
-  const labelSuffix = result.is_barrierless ? ' · Barrierless (No TS)' : '';
+  const suffix = result.is_barrierless ? ' · Barrierless (no saddle point)' : ' · Click or drag chart to scrub';
   document.getElementById('barrierSummary').textContent =
-    `Ea = ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV) · ΔE = ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol${labelSuffix}`;
-
-  canvas.onclick = (evt) => {
-    const rect = canvas.getBoundingClientRect();
-    const x = evt.clientX - rect.left;
-    const t = Math.max(0, Math.min(1, (x - pad.left) / pw));
-    scrubTo(Math.round(t * (result.frames.length - 1)));
-  };
+    `Eₐ = ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV) · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol${suffix}`;
 }
 
-function highlightEnergyCursor(idx) {
-  if (!activeResult) return;
-  drawEnergyProfile(activeResult);
-  const canvas = document.getElementById('energyCanvas');
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.width / dpr;
-  const H = canvas.height / dpr;
-  const pad = { top: 24, right: 18, bottom: 26, left: 58 };
-  const pw = W - pad.left - pad.right;
-  const ph = H - pad.top - pad.bottom;
-  const x = pad.left + (idx / Math.max(activeResult.frames.length - 1, 1)) * pw;
-  const ctx = canvas.getContext('2d');
-  ctx.save();
-  ctx.scale(dpr, dpr);
-  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x, pad.top);
-  ctx.lineTo(x, pad.top + ph);
-  ctx.stroke();
-  ctx.restore();
+function updateEnergyCursorSVG(idx) {
+  if (!activeChartMeta) return;
+  const { solv, ex, ey } = activeChartMeta;
+  const safeIdx = Math.min(Math.max(idx, 0), Math.max(solv.length - 1, 0));
+  const x = ex(safeIdx, solv.length).toFixed(1);
+  const y = ey(solv[safeIdx] ?? 0).toFixed(1);
+
+  const line = document.getElementById('chartScrubberLine');
+  line.setAttribute('x1', x);
+  line.setAttribute('x2', x);
+  line.removeAttribute('hidden');
+
+  const dot = document.getElementById('chartActiveDot');
+  dot.setAttribute('cx', x);
+  dot.setAttribute('cy', y);
+  dot.removeAttribute('hidden');
 }
 
-// ── Client-Side One-Click Exports (.webm/.mp4, .gif, .csv, .xyz) ──────────────
+// ── Client-Side One-Click Exports (.mp4/.webm, .gif, .csv, .xyz) ──────────────
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -808,7 +1250,7 @@ function exportXYZ() {
   activeResult.frames.forEach((frame, idx) => {
     const eGas = activeResult.energies_gas_kcal[idx] ?? 0;
     const eSolv = activeResult.energies_solvated_kcal[idx] ?? eGas;
-    const tsTag = idx === activeResult.ts_frame_index ? ' TS' : '';
+    const tsTag = !activeResult.is_barrierless && idx === activeResult.ts_frame_index ? ' TS' : '';
     lines.push(`${syms.length}`);
     lines.push(`frame=${idx}${tsTag} E_gas_kcal=${eGas.toFixed(3)} E_solv_kcal=${eSolv.toFixed(3)} solvent=${activeResult.solvent}`);
     frame.forEach(([x, y, z], a) => {
@@ -831,7 +1273,7 @@ function exportCSV() {
     const eGas = (activeResult.energies_gas_kcal[i] ?? 0).toFixed(4);
     const eSolv = (activeResult.energies_solvated_kcal[i] ?? 0).toFixed(4);
     const eEv = (activeResult.energies[i] ?? 0).toFixed(6);
-    const isTs = i === activeResult.ts_frame_index ? 1 : 0;
+    const isTs = !activeResult.is_barrierless && i === activeResult.ts_frame_index ? 1 : 0;
     rows.push(`${i},${rc},${arc},${eGas},${eSolv},${eEv},${isTs}`);
   }
   triggerDownload(new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }), 'bondbreak_energies.csv');
@@ -846,7 +1288,7 @@ async function exportVideo() {
   if (!activeResult) return;
   const canvas = getViewerCanvas();
   if (!canvas || !canvas.captureStream || typeof MediaRecorder === 'undefined') {
-    document.getElementById('exportStatus').textContent = 'MediaRecorder/captureStream unsupported in this browser.';
+    document.getElementById('exportStatus').textContent = 'MediaRecorder unsupported in this browser.';
     return;
   }
 
@@ -860,24 +1302,21 @@ async function exportVideo() {
   ];
   const chosen = candidates.find((c) => MediaRecorder.isTypeSupported(c.mime)) || { mime: '', ext: 'webm' };
 
-  expStatus.textContent = `Recording trajectory (${chosen.ext.toUpperCase()})...`;
+  expStatus.textContent = `Recording ${chosen.ext.toUpperCase()}…`;
   const wasPlaying = isPlaying;
   isPlaying = false;
   if (rafId) cancelAnimationFrame(rafId);
 
-  const stream = canvas.captureStream(IS_MOBILE ? 24 : 30);
+  const stream = canvas.captureStream(isMobile ? 24 : 30);
   const recorder = new MediaRecorder(stream, chosen.mime ? { mimeType: chosen.mime } : undefined);
   const chunks = [];
   recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
 
-  const done = new Promise((res) => {
-    recorder.onstop = () => res();
-  });
-
+  const done = new Promise((res) => { recorder.onstop = () => res(); });
   recorder.start();
   for (let i = 0; i < activeResult.frames.length; i++) {
     renderFrame(i);
-    await new Promise((r) => setTimeout(r, 70));
+    await new Promise((r) => setTimeout(r, 65));
   }
   recorder.stop();
   await done;
@@ -894,12 +1333,12 @@ async function exportGIF() {
   if (!srcCanvas) return;
 
   const expStatus = document.getElementById('exportStatus');
-  expStatus.textContent = 'Encoding GIF89a in browser...';
+  expStatus.textContent = 'Encoding GIF89a…';
   const wasPlaying = isPlaying;
   isPlaying = false;
   if (rafId) cancelAnimationFrame(rafId);
 
-  const w = IS_MOBILE ? 260 : 380;
+  const w = isMobile ? 260 : 380;
   const h = Math.round((srcCanvas.height / Math.max(srcCanvas.width, 1)) * w) || 240;
   const off = document.createElement('canvas');
   off.width = w;
@@ -921,17 +1360,36 @@ async function exportGIF() {
   if (wasPlaying) startPlayback();
 }
 
-// ── Groq Chat Q&A ─────────────────────────────────────────────────────────────
+// ── AI Chemist Drawer (Groq Q&A) ──────────────────────────────────────────────
+function updateAiContext(result) {
+  const ctxLabel = document.getElementById('aiContextLabel');
+  ctxLabel.textContent = `${result.reaction_name} · ${result.solvent} · ${result.is_barrierless ? 'Barrierless' : `Ea ${result.barrier_kcal.toFixed(1)} kcal/mol`}`;
+
+  const starters = document.getElementById('aiStarters');
+  const q1 = result.is_barrierless
+    ? 'Why is this reaction barrierless?'
+    : `Explain the ${result.frequency_report?.primary_imaginary_cm1?.toFixed(0) || ''} cm⁻¹ mode`;
+  const q2 = `How does ${result.solvent} solvation shift ΔE?`;
+  const q3 = 'Summarize the bond-breaking & forming sequence';
+  starters.innerHTML = [q1, q2, q3]
+    .map((q) => `<button class="starter-chip" type="button">${escapeHtml(q)}</button>`)
+    .join('');
+  bindStarterChips();
+}
+
 async function askGroq() {
   const input = document.getElementById('chatInput');
+  const sendBtn = document.getElementById('chatSendBtn');
   const q = input.value.trim();
   if (!q) return;
   input.value = '';
+  sendBtn.disabled = true;
+
   appendChat(q, 'user');
   chatHistory.push({ role: 'user', content: q });
 
   const ctx = activeResult
-    ? `Reaction: ${activeResult.reaction_name}. Step: ${activeResult.step_name}. Solvent: ${activeResult.solvent} (${activeResult.solvation_mode}). Lane: ${activeResult.lane_used}. Barrier: ${activeResult.barrier_kcal} kcal/mol. Imaginary freq: ${activeResult.frequency_report?.primary_imaginary_cm1} cm^-1. Endpoints verified: ${activeResult.endpoint_check?.verified}.`
+    ? `Reaction: ${activeResult.reaction_name}. Label: ${activeResult.reaction_label}. Barrierless: ${activeResult.is_barrierless}. Solvent: ${activeResult.solvent} (${activeResult.solvation_mode}). Lane: ${activeResult.lane_used}. Barrier: ${activeResult.barrier_kcal} kcal/mol. dE: ${activeResult.reaction_energy_kcal} kcal/mol. Imaginary freq: ${activeResult.frequency_report?.primary_imaginary_cm1} cm^-1. Endpoints verified: ${activeResult.endpoint_check?.verified}.`
     : '';
 
   try {
@@ -940,21 +1398,40 @@ async function askGroq() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: chatHistory, context: ctx }),
     });
-    const data = await res.json();
-    appendChat(data.reply || data.error || 'No response', 'ai');
+    const data = await safeParseJson(res);
+    const reply = data.reply || data.error || `HTTP ${res.status} ${res.statusText}`;
+    appendChat(reply, 'ai');
     if (data.reply) chatHistory.push({ role: 'assistant', content: data.reply });
   } catch (e) {
     appendChat(`Connection error: ${e.message}`, 'ai');
+  } finally {
+    sendBtn.disabled = false;
   }
 }
 
 function appendChat(text, cls) {
   const msgs = document.getElementById('chatMessages');
   const div = document.createElement('div');
-  div.className = `chat-msg ${cls}`;
-  div.textContent = text;
+  div.className = `chat-bubble ${cls}`;
+  const role = cls === 'user' ? 'You' : 'BondBreak AI';
+  div.innerHTML = `<span class="chat-role">${role}</span>${escapeHtml(text).replace(/\n/g, '<br />')}`;
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+async function safeParseJson(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { error: text.slice(0, 180) || `Non-JSON response (HTTP ${res.status})` };
+  }
+}
+
+function fmtSigned(n) {
+  const val = Number(n) || 0;
+  return `${val >= 0 ? '+' : ''}${val.toFixed(2)}`;
 }
 
 function escapeHtml(str) {
