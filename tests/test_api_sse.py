@@ -1,0 +1,163 @@
+"""Async FastAPI queue, canonical cache hit, Gatekeeper HTTP 400, SSE replay (Last-Event-ID), and polling fallback tests."""
+
+from __future__ import annotations
+
+import json
+
+import fakeredis
+from fastapi.testclient import TestClient
+
+from backend.api.cache import JobStore
+from backend.api.main import create_app
+from backend.config import Settings
+from backend.worker.tasks import execute_job_with_store
+
+
+def _make_test_app():
+    redis_client = fakeredis.FakeRedis(decode_responses=True)
+    store = JobStore(redis_client)
+    cfg = Settings(
+        worker_backend="local",
+        mlip_backend="mock",
+        generative_ts_model="disabled",
+        groq_api_key="",
+        use_fakeredis=True,
+    )
+
+    def sync_dispatcher(*, worker_backend, store, job_id, step_dict, reaction_name, cache_key, settings):
+        # Run synchronously inside test dispatcher so queue/SSE/cache assertions are deterministic
+        execute_job_with_store(
+            store,
+            job_id,
+            step_dict,
+            reaction_name=reaction_name,
+            cache_key=cache_key,
+            settings=settings,
+        )
+
+    app = create_app(settings=cfg, job_store=store, dispatcher=sync_dispatcher)
+    return app, store
+
+
+def test_health_endpoint():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+    r = client.get("/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["version"] == "6.1.0"
+    assert body["worker_backend"] == "local"
+
+
+def test_decompose_aldol_returns_multistep():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+    r = client.post("/api/decompose", json={"reaction": "aldol condensation"})
+    assert r.status_code == 200
+    plan = r.json()
+    assert plan["is_multistep"] is True
+    assert len(plan["elementary_steps"]) >= 4
+
+
+def test_simulate_gatekeeper_rejects_invalid_with_400():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+
+    # Atom non-conservation
+    r = client.post(
+        "/api/simulate",
+        json={"reactant_smiles": "CBr.[OH-]", "product_smiles": "CO", "total_charge": -1, "spin_multiplicity": 1},
+    )
+    assert r.status_code == 400
+    assert r.json()["error_code"] == "ATOM_CONSERVATION_VIOLATION"
+
+    # > 4 bonds changed
+    r2 = client.post(
+        "/api/simulate",
+        json={"reactant_smiles": "C.O=O.O=O", "product_smiles": "O=C=O.O.O", "total_charge": 0, "spin_multiplicity": 1},
+    )
+    assert r2.status_code == 400
+    assert r2.json()["error_code"] == "TOO_MANY_BONDS_CHANGED"
+
+
+def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
+    app, store = _make_test_app()
+    client = TestClient(app)
+
+    # 1. First request -> cache miss -> 202 Accepted
+    r1 = client.post(
+        "/api/simulate",
+        json={
+            "reaction": "SN2 methyl bromide",
+            "reactant_smiles": "CBr.[OH-]",
+            "product_smiles": "CO.[Br-]",
+            "total_charge": -1,
+            "spin_multiplicity": 1,
+            "solvent": "water",
+            "is_ionic": True,
+        },
+    )
+    assert r1.status_code == 202
+    accepted = r1.json()
+    assert accepted["cache_hit"] is False
+    assert accepted["queue_position"] == 1
+    job_id = accepted["job_id"]
+    cache_key = accepted["cache_key"]
+
+    # 2. Polling fallback returns completed job with full trajectory
+    poll = client.get(f"/api/jobs/{job_id}")
+    assert poll.status_code == 200
+    job = poll.json()
+    assert job["status"] == "completed"
+    assert job["pct"] == 100
+    assert len(job["logs"]) >= 5
+    assert job["result"]["frequency_report"]["verified_ts"] is True
+    assert job["result"]["endpoint_check"]["verified"] is True
+
+    # 3. Full SSE stream replay
+    sse_full = client.get(f"/api/jobs/{job_id}/stream?once=true")
+    assert sse_full.status_code == 200
+    assert "text/event-stream" in sse_full.headers["content-type"]
+    ids = [line.split("id:", 1)[1].strip() for line in sse_full.text.splitlines() if line.startswith("id:")]
+    assert len(ids) >= 5
+
+    # 4. SSE Last-Event-ID resume skips already-seen events!
+    mid_cursor = ids[2]
+    sse_resume = client.get(f"/api/jobs/{job_id}/stream?once=true", headers={"Last-Event-ID": mid_cursor})
+    assert sse_resume.status_code == 200
+    resumed_ids = [
+        line.split("id:", 1)[1].strip() for line in sse_resume.text.splitlines() if line.startswith("id:")
+    ]
+    assert ids[0] not in resumed_ids
+    assert mid_cursor not in resumed_ids or resumed_ids[-1] == ids[-1]
+
+    # 5. Reordered reactant/product SMILES -> instant HTTP 200 OK Canonical Cache Hit!
+    r2 = client.post(
+        "/api/simulate",
+        json={
+            "reactant_smiles": "[OH-].BrC",
+            "product_smiles": "[Br-].OC",
+            "total_charge": -1,
+            "spin_multiplicity": 1,
+            "solvent": "WATER",
+            "is_ionic": True,
+        },
+    )
+    assert r2.status_code == 200
+    cached = r2.json()
+    assert cached["cache_hit"] is True
+    assert cached["cache_key"] == cache_key
+    assert cached["frame_count"] == job["result"]["frame_count"]
+
+
+def test_chat_endpoint_offline_fallback():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+    r = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": "Why is water important for SN2?"}], "context": "SN2"},
+    )
+    assert r.status_code == 200
+    assert r.json()["source"] == "builtin_fallback"
+    assert len(r.json()["reply"]) > 10

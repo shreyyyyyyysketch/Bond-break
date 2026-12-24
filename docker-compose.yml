@@ -1,0 +1,100 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: bondbreak-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: bondbreak-postgres
+    environment:
+      POSTGRES_DB: bondbreak
+      POSTGRES_USER: bondbreak
+      POSTGRES_PASSWORD: bondbreak_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bondbreak"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bondbreak-api
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://bondbreak:bondbreak_dev_password@postgres:5432/bondbreak
+      WORKER_BACKEND: celery
+    command: ["uvicorn", "backend.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  gpu-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bondbreak-gpu-worker
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://bondbreak:bondbreak_dev_password@postgres:5432/bondbreak
+      WORKER_BACKEND: celery
+    command:
+      [
+        "celery",
+        "-A",
+        "backend.worker.celery_worker:celery_app",
+        "worker",
+        "--loglevel=info",
+        "--concurrency=1",
+        "-Q",
+        "gpu",
+      ]
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  frontend:
+    image: nginx:alpine
+    container_name: bondbreak-frontend
+    ports:
+      - "3000:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - api
+
+volumes:
+  redis_data:
+  postgres_data:
