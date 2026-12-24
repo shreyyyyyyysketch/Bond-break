@@ -108,6 +108,21 @@
               </button>
               <div class="popover-sep"></div>
               <div class="popover-row">
+                <label for="chargeInput">Charge</label>
+                <input id="chargeInput" type="number" min="-10" max="10" step="1" placeholder="Auto" class="mono" style="width:62px;padding:3px 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);font-size:11px;text-align:right;color:var(--ink);" />
+              </div>
+              <div class="popover-row">
+                <label for="spinInput">Spin mult.</label>
+                <select id="spinInput" class="mono" style="padding:3px 6px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg);font-size:11px;color:var(--ink);">
+                  <option value="">Auto</option>
+                  <option value="1">1 (singlet)</option>
+                  <option value="2">2 (doublet)</option>
+                  <option value="3">3 (triplet)</option>
+                  <option value="4">4 (quartet)</option>
+                </select>
+              </div>
+              <div class="popover-sep"></div>
+              <div class="popover-row">
                 <span>Render profile</span>
                 <span id="mobilePerfPill" class="mono subtle" style="font-size:10.5px;">60 FPS</span>
               </div>

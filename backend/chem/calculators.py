@@ -236,26 +236,126 @@ def _load_aimnet2_calculator(charge: int, spin_multiplicity: int, model_path: st
     return calc
 
 
+def detect_charge_separation(reactant_smiles: str, product_smiles: str) -> bool:
+    """Return True if any fragment on either side carries a non-zero formal charge.
+
+    Catches neutral-net zwitterions / ion-pair formations like
+    `CH3COOH + CH3NH2 >> CH3COO- + CH3NH3+` where total_charge == 0.
+    """
+    from rdkit import Chem
+
+    for side in (reactant_smiles, product_smiles):
+        for part in (side or "").split("."):
+            s = part.strip()
+            if not s:
+                continue
+            mol = Chem.MolFromSmiles(s)
+            if mol is None:
+                continue
+            if Chem.GetFormalCharge(mol) != 0:
+                return True
+            if any(a.GetFormalCharge() != 0 for a in mol.GetAtoms()):
+                return True
+    return False
+
+
+class RetryingTBLiteCalculator(Calculator):
+    """Wrapper around TBLite that escalates Fermi smearing & damping on SCF non-convergence."""
+
+    implemented_properties = ["energy", "forces", "free_energy"]
+
+    _SCF_LADDER = (
+        (600.0, 0.40, 260),
+        (1500.0, 0.20, 360),
+    )
+
+    def __init__(
+        self,
+        *,
+        method: str,
+        charge: int,
+        spin_multiplicity: int,
+        norm_solv: str | None = None,
+        **kwargs: Any,
+    ):
+        super().__init__(**kwargs)
+        self.method = method
+        self.charge = int(charge)
+        self.spin_multiplicity = int(spin_multiplicity)
+        self.norm_solv = norm_solv
+        self._active_level = 0
+        self._inner = self._make_inner(0)
+
+    def _make_inner(self, level: int) -> Calculator:
+        from tblite.ase import TBLite  # type: ignore
+
+        etemp, damping, max_iter = self._SCF_LADDER[level]
+        kw: dict[str, Any] = {
+            "method": self.method,
+            "charge": self.charge,
+            "multiplicity": self.spin_multiplicity,
+            "electronic_temperature": etemp,
+            "mixer_damping": damping,
+            "max_iterations": max_iter,
+            "verbosity": 0,
+        }
+        if self.norm_solv:
+            kw["solvation"] = ("alpb", self.norm_solv)
+        return TBLite(**kw)
+
+    def calculate(
+        self,
+        atoms: Atoms | None = None,
+        properties: list[str] | None = None,
+        system_changes: list[str] = all_changes,
+    ) -> None:
+        from ase.calculators.calculator import CalculationFailed
+
+        props = properties or ["energy", "forces"]
+        super().calculate(atoms, props, system_changes)
+
+        last_exc: Exception | None = None
+        for level in range(self._active_level, len(self._SCF_LADDER)):
+            if level != self._active_level:
+                self._inner = self._make_inner(level)
+                self._active_level = level
+            try:
+                work = self.atoms.copy()
+                work.calc = self._inner
+                energy = float(work.get_potential_energy())
+                forces = np.asarray(work.get_forces(), dtype=float).copy()
+                self.results["energy"] = energy
+                self.results["free_energy"] = energy
+                self.results["forces"] = forces
+                return
+            except CalculationFailed as exc:
+                last_exc = exc
+                if "SCF" not in str(exc) and "converg" not in str(exc).lower():
+                    raise
+                logger.warning(
+                    "TBLite SCF failed at level %d (%s); escalating Fermi smearing/damping...",
+                    level,
+                    exc,
+                )
+        # Drop back to level 0 on next call only if caller resets; otherwise raise
+        assert last_exc is not None
+        raise last_exc
+
+
 def _load_xtb_calculator(solvent: str | None, charge: int, spin_multiplicity: int, method: str = "GFN2-xTB") -> Calculator:
-    """Load TBLite or xTB-python calculator with optional ALPB implicit solvation."""
+    """Load TBLite (with SCF retry ladder) or xTB-python calculator with optional ALPB solvation."""
     uhf = max(0, spin_multiplicity - 1)
     norm_solv = None if (not solvent or solvent.lower() == "gas") else solvent.lower()
 
     try:
-        from tblite.ase import TBLite  # type: ignore
+        import tblite.ase  # type: ignore # noqa: F401
 
-        kwargs: dict[str, Any] = {
-            "method": method,
-            "charge": int(charge),
-            "multiplicity": int(spin_multiplicity),
-            "electronic_temperature": 600.0,
-            "mixer_damping": 0.4,
-            "max_iterations": 500,
-            "verbosity": 0,
-        }
-        if norm_solv:
-            kwargs["solvation"] = ("alpb", norm_solv)
-        return TBLite(**kwargs)
+        return RetryingTBLiteCalculator(
+            method=method,
+            charge=int(charge),
+            spin_multiplicity=int(spin_multiplicity),
+            norm_solv=norm_solv,
+        )
     except ImportError:
         pass
 
@@ -265,7 +365,6 @@ def _load_xtb_calculator(solvent: str | None, charge: int, spin_multiplicity: in
     if norm_solv:
         kwargs_xtb["solvent"] = norm_solv
     calc = XTB(**kwargs_xtb)
-    # xTB reads charge & spin from atoms.info or initial_charges
     _ = uhf
     return calc
 

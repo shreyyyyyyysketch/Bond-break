@@ -577,45 +577,91 @@ def _assemble_fragments_docked(
             anchor_a, anchor_b = chosen_pair
             f_placed = atom_to_frag[anchor_a]
             f_new = atom_to_frag[anchor_b]
-            pos_a = coords[anchor_a]
+            fc_b = frag_coords_list[f_new]
 
-            # Outward vector from fragment A centroid toward reactive atom A
+            # Gather ALL reactive pairs between placed_frags and f_new (e.g. 2 bonds in Diels-Alder!)
+            connecting_pairs: list[tuple[int, int]] = []
+            for a, b in target_pairs:
+                fa, fb = atom_to_frag[a], atom_to_frag[b]
+                if fa in placed_frags and fb == f_new:
+                    connecting_pairs.append((a, b))
+                elif fb in placed_frags and fa == f_new:
+                    connecting_pairs.append((b, a))
+
             placed_atoms = list(frag_atom_tuples[f_placed])
             centroid_a = coords[placed_atoms].mean(axis=0)
-            out_vec = pos_a - centroid_a
-            norm = np.linalg.norm(out_vec)
-            if norm < 1e-4:
-                out_vec = np.array([1.0, 0.0, 0.0])
+
+            if len(connecting_pairs) >= 2:
+                # Face-to-face alignment for concerted multi-bond additions (e.g. Diels-Alder [4+2])
+                a_idxs = [a for a, _ in connecting_pairs]
+                b_local_idxs = [atom_to_local[b] for _, b in connecting_pairs]
+                pts_a = coords[a_idxs]
+                pts_b = fc_b[b_local_idxs]
+                mid_a = pts_a.mean(axis=0)
+                mid_b = pts_b.mean(axis=0)
+
+                # Rotate fragment B so its reactive vector(s) align parallel to fragment A's
+                va = pts_a[1] - pts_a[0]
+                vb = pts_b[1] - pts_b[0]
+                na, nb = float(np.linalg.norm(va)), float(np.linalg.norm(vb))
+                fc_b_rot = fc_b.copy()
+                if na > 1e-4 and nb > 1e-4:
+                    ua, ub = va / na, vb / nb
+                    v = np.cross(ub, ua)
+                    c = float(np.dot(ub, ua))
+                    if np.linalg.norm(v) > 1e-6:
+                        vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+                        rot = np.eye(3) + vx + vx @ vx * (1.0 / (1.0 + c))
+                        fc_b_rot = (fc_b - mid_b) @ rot.T + mid_b
+                    elif c < 0:
+                        ortho = np.array([0.0, 1.0, 0.0]) if abs(ub[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
+                        axis = np.cross(ub, ortho)
+                        axis /= np.linalg.norm(axis)
+                        rot = -np.eye(3) + 2.0 * np.outer(axis, axis)
+                        fc_b_rot = (fc_b - mid_b) @ rot.T + mid_b
+
+                # Pick outward normal perpendicular to A's reactive axis & molecular plane
+                out_vec = np.cross(va, mid_a - centroid_a) if na > 1e-4 else (mid_a - centroid_a)
+                if float(np.linalg.norm(out_vec)) < 1e-4:
+                    out_vec = np.array([0.0, 0.0, 1.0])
+                    if na > 1e-4 and abs(np.dot(out_vec, va / na)) > 0.9:
+                        out_vec = np.array([0.0, 1.0, 0.0])
+                out_vec = out_vec / float(np.linalg.norm(out_vec))
+                shift = (mid_a + out_vec * dock_distance) - mid_b
+                shifted_b = fc_b_rot + shift
             else:
-                out_vec = out_vec / norm
+                pos_a = coords[anchor_a]
+                # Outward vector from fragment A centroid toward reactive atom A
+                out_vec = pos_a - centroid_a
+                norm = np.linalg.norm(out_vec)
+                if norm < 1e-4:
+                    out_vec = np.array([1.0, 0.0, 0.0])
+                else:
+                    out_vec = out_vec / norm
 
-            # Orient fragment B so anchor_b faces anchor_a
-            fc_b = frag_coords_list[f_new]
-            local_b = atom_to_local[anchor_b]
-            b_vec = fc_b[local_b] - fc_b.mean(axis=0)
-            b_norm = np.linalg.norm(b_vec)
-            if b_norm > 1e-4:
-                # Rotate b_vec onto -out_vec using Rodrigues rotation
-                target_dir = -out_vec
-                b_unit = b_vec / b_norm
-                v = np.cross(b_unit, target_dir)
-                c = float(np.dot(b_unit, target_dir))
-                if np.linalg.norm(v) > 1e-6:
-                    vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
-                    rot = np.eye(3) + vx + vx @ vx * (1.0 / (1.0 + c))
-                    fc_b = fc_b @ rot.T
-                elif c < 0:
-                    # 180-degree flip
-                    ortho = np.array([0.0, 1.0, 0.0]) if abs(b_unit[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
-                    axis = np.cross(b_unit, ortho)
-                    axis /= np.linalg.norm(axis)
-                    rot = -np.eye(3) + 2.0 * np.outer(axis, axis)
-                    fc_b = fc_b @ rot.T
+                # Orient fragment B so anchor_b faces anchor_a
+                local_b = atom_to_local[anchor_b]
+                b_vec = fc_b[local_b] - fc_b.mean(axis=0)
+                b_norm = np.linalg.norm(b_vec)
+                if b_norm > 1e-4:
+                    target_dir = -out_vec
+                    b_unit = b_vec / b_norm
+                    v = np.cross(b_unit, target_dir)
+                    c = float(np.dot(b_unit, target_dir))
+                    if np.linalg.norm(v) > 1e-6:
+                        vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+                        rot = np.eye(3) + vx + vx @ vx * (1.0 / (1.0 + c))
+                        fc_b = fc_b @ rot.T
+                    elif c < 0:
+                        ortho = np.array([0.0, 1.0, 0.0]) if abs(b_unit[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
+                        axis = np.cross(b_unit, ortho)
+                        axis /= np.linalg.norm(axis)
+                        rot = -np.eye(3) + 2.0 * np.outer(axis, axis)
+                        fc_b = fc_b @ rot.T
 
-            # Translate fragment B so ||anchor_a - anchor_b|| == dock_distance (~3.2 Å)
-            desired_pos_b = pos_a + out_vec * dock_distance
-            shift = desired_pos_b - fc_b[local_b]
-            shifted_b = fc_b + shift
+                desired_pos_b = pos_a + out_vec * dock_distance
+                shift = desired_pos_b - fc_b[local_b]
+                shifted_b = fc_b + shift
 
             # Steric clash check: if any non-target inter-fragment distance < 1.8 Å, nudge outward
             placed_coords = np.vstack([coords[list(frag_atom_tuples[k])] for k in placed_frags])

@@ -432,14 +432,23 @@ async function handleSimulate() {
       setButtonsBusy(false);
       return;
     }
+    const rawCharge = document.getElementById('chargeInput')?.value.trim();
+    const rawSpin = document.getElementById('spinInput')?.value.trim();
+    const payload = {
+      reaction: rxn,
+      reactant_smiles: rSmiles,
+      product_smiles: pSmiles,
+      solvent,
+      force_recompute: forceRecompute,
+    };
+    if (rawCharge !== '' && rawCharge != null) {
+      payload.total_charge = parseInt(rawCharge, 10);
+    }
+    if (rawSpin !== '' && rawSpin != null) {
+      payload.spin_multiplicity = parseInt(rawSpin, 10);
+    }
     try {
-      await submitSimulatePayload({
-        reaction: rxn,
-        reactant_smiles: rSmiles,
-        product_smiles: pSmiles,
-        solvent,
-        force_recompute: forceRecompute,
-      }, rSmiles + ' >> ' + pSmiles);
+      await submitSimulatePayload(payload, rSmiles + ' >> ' + pSmiles);
     } finally {
       setButtonsBusy(false);
     }

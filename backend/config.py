@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    pipeline_version: str = "6.1.1"
+    pipeline_version: str = "7.0.0-p1"
 
     # Worker backend
     worker_backend: Literal["modal", "celery", "local"] = "local"

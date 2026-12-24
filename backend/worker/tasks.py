@@ -16,6 +16,7 @@ from backend.chem.calculators import (
     EV_TO_KCAL,
     apply_single_point_solvation,
     build_calculator_bundle,
+    detect_charge_separation,
 )
 from backend.chem.gatekeeper import GatekeeperError, validate_reaction_step
 from backend.chem.mapping_3d import (
@@ -77,14 +78,24 @@ def run_simulation_pipeline(
         min_confidence=cfg.mapping_min_confidence,
     )
     reacting_bonds = sorted(set(complex3d.forming_bonds) | set(complex3d.breaking_bonds))
+    mapped_bonds_changed = len(reacting_bonds)
+    if mapped_bonds_changed > cfg.max_bonds_changed:
+        warnings.append(
+            f"Mapped step changes {mapped_bonds_changed} bonds (above recommended {cfg.max_bonds_changed}); consider decomposing into smaller elementary steps."
+        )
 
-    # 3. Physics-Aware Solvation Routing & Calculator Setup
-    emit("calculator", 32, f"Configuring MLIP & solvation routing (solvent={step.solvent}, ionic={step.is_ionic})...")
+    # 3. Physics-Aware Solvation Routing & Calculator Setup (includes neutral-net zwitterions!)
+    charge_separated = detect_charge_separation(gk.canonical_reactant_smiles, gk.canonical_product_smiles)
+    effective_is_ionic = bool(step.is_ionic or step.total_charge != 0 or charge_separated)
+    if charge_separated and step.total_charge == 0 and not step.is_ionic:
+        warnings.append("Charge-separated species detected (net charge 0); routed through ionic solvation.")
+
+    emit("calculator", 32, f"Configuring MLIP & solvation routing (solvent={step.solvent}, ionic={effective_is_ionic})...")
     calc_bundle = build_calculator_bundle(
         charge=step.total_charge,
         spin_multiplicity=step.spin_multiplicity,
         solvent=step.solvent,
-        is_ionic=(step.is_ionic or step.total_charge != 0),
+        is_ionic=effective_is_ionic,
         r_pos=complex3d.reactant_positions,
         p_pos=complex3d.product_positions,
         settings=cfg,
@@ -179,7 +190,7 @@ def run_simulation_pipeline(
 
     # ── Path A: Barrierless / Spontaneous Reaction (NO Fake NEB!) ─────────────
     if is_barrierless:
-        emit("irc", 68, "Barrierless reaction detected — running smooth approach & transfer scan...")
+        emit("irc", 68, "Barrierless reaction detected — running relaxed approach & transfer scan...")
         raw_frames, raw_active_e, raw_arc, raw_ts_idx = run_barrierless_scan(
             complex3d.symbols,
             r_pos,
@@ -187,7 +198,8 @@ def run_simulation_pipeline(
             active_calc,
             charge=step.total_charge,
             spin_multiplicity=step.spin_multiplicity,
-            n_frames=25,
+            n_frames=21,
+            reacting_bonds=reacting_bonds,
         )
         freq_report = FrequencyReport(
             verified_ts=False,
@@ -336,6 +348,26 @@ def run_simulation_pipeline(
         e_r_sep_kcal = round(e_react_sep_ev * EV_TO_KCAL, 2) if e_react_sep_ev is not None else None
         e_p_sep_kcal = round(e_prod_sep_ev * EV_TO_KCAL, 2) if e_prod_sep_ev is not None else None
 
+        # Strict Zero-False-Positive TS gate: NEVER mark verified_ts=True if IRC failed
+        # to connect R<->P or barrier collapsed onto a <0.05 kcal/mol flat shoulder!
+        if freq_report.verified_ts and not ep_check.verified:
+            freq_report = freq_report.model_copy(
+                update={
+                    "verified_ts": False,
+                    "reason": f"{freq_report.reason} Downgraded: IRC endpoints did not connect R <-> P.",
+                }
+            )
+            reaction_label = UNVERIFIED_TS_LABEL
+        elif freq_report.verified_ts and barrier_kcal < 0.1 and len(raw_frames) <= 5:
+            freq_report = freq_report.model_copy(
+                update={
+                    "verified_ts": False,
+                    "reason": f"{freq_report.reason} Downgraded: trajectory stalled on flat shoulder (Ea={barrier_kcal:.2f} kcal/mol, {len(raw_frames)} frames).",
+                }
+            )
+            reaction_label = UNVERIFIED_TS_LABEL
+            warnings.append(freq_report.reason)
+
     result = SimulationResult(
         pipeline_version=cfg.pipeline_version,
         cache_key=cache_key,
@@ -344,7 +376,7 @@ def run_simulation_pipeline(
         step_name=step.name,
         step_index=step.step_index,
         reaction_class=step.reaction_class,
-        is_ionic=(step.is_ionic or step.total_charge != 0),
+        is_ionic=effective_is_ionic,
         is_barrierless=is_barrierless,
         reaction_label=reaction_label,
         solvent=step.solvent,
@@ -384,9 +416,10 @@ def run_simulation_pipeline(
             "reactants": gk.canonical_reactant_smiles.split("."),
             "products": gk.canonical_product_smiles.split("."),
             "reaction_class": step.reaction_class,
-            "is_ionic": step.is_ionic or step.total_charge != 0,
+            "is_ionic": effective_is_ionic,
             "is_barrierless": is_barrierless,
             "reaction_label": reaction_label,
+            "mapped_bonds_changed": mapped_bonds_changed,
         },
         compute_time_s=round(time.perf_counter() - t0, 3),
     )

@@ -11,6 +11,11 @@ from backend.api.cache import make_job_store
 from backend.config import get_settings
 from backend.worker.tasks import execute_job_with_store
 
+# Avoid OpenMP/BLAS oversubscription across tblite/ASE worker subprocesses
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
 settings = get_settings()
 
 celery_app = Celery(

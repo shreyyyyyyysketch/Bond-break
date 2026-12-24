@@ -125,7 +125,7 @@ class EndpointCheck(BaseModel):
 class SimulationResult(BaseModel):
     """Complete BondBreak v6.1 simulation output payload."""
 
-    pipeline_version: str = "6.1.1"
+    pipeline_version: str = "7.0.0-p1"
     cache_key: str
     cache_hit: bool = False
     reaction_name: str

@@ -78,6 +78,11 @@ if modal is not None:
         gpu=GPU_TYPE,
         timeout=900,
         max_containers=MAX_CONTAINERS,
+        env={
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+        },
         secrets=[modal.Secret.from_name("bondbreak-secrets")],
     )
     def run_simulation_gpu(

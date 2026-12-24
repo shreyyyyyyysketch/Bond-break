@@ -683,8 +683,15 @@ def optimize_separated_fragments(
         idx_list = list(atom_idxs)
         q_frag = int(sum(a.GetFormalCharge() for a in f_mol.GetAtoms()))
         frag_charges.append(q_frag)
-        # Closed-shell fragments get mult=1 when overall system is singlet
-        m_frag = 1 if (spin_multiplicity == 1 and len(frag_tuples) > 1) else spin_multiplicity
+        if len(frag_tuples) == 1:
+            m_frag = int(spin_multiplicity)
+        else:
+            # Assign each disconnected fragment its own spin multiplicity (fixes CH4 + •OH crashes!)
+            rad_e = int(sum(a.GetNumRadicalElectrons() for a in f_mol.GetAtoms()))
+            frag_total_e = int(sum(a.GetAtomicNum() for a in f_mol.GetAtoms())) - q_frag
+            m_frag = max(1, rad_e + 1)
+            if (frag_total_e - (m_frag - 1)) % 2 != 0:
+                m_frag = 2 if m_frag == 1 else 1
         syms = [mol_h.GetAtomWithIdx(i).GetSymbol() for i in idx_list]
         sub_pos = coords[idx_list].copy()
         centroid = sub_pos.mean(axis=0)
@@ -830,13 +837,17 @@ def run_barrierless_scan(
     *,
     charge: int,
     spin_multiplicity: int,
-    n_frames: int = 25,
+    n_frames: int = 21,
+    reacting_bonds: list[tuple[int, int]] | None = None,
 ) -> tuple[list[np.ndarray], list[float], list[float], int]:
-    """Generate a smooth, physically ordered barrierless approach + transfer trajectory.
+    """Generate a smooth, relaxed barrierless approach + transfer trajectory.
 
-    Evaluates true energies at every frame along the Hungarian-aligned path from separated
-    reactants (`r_pos`) to relaxed products (`p_pos`) without running a bogus saddle-point search.
+    When `reacting_bonds` is given, performs a relaxed constrained scan along the active
+    bond distances (restraints stepped smoothly from R -> P while all other coordinates relax),
+    eliminating the unphysical linear-interpolation steric spike (e.g. +37 kcal/mol in AcOH+OH-).
     """
+    from ase.optimize import BFGS
+
     frames: list[np.ndarray] = []
     energies: list[float] = []
     arcs: list[float] = []
@@ -845,12 +856,41 @@ def run_barrierless_scan(
     masses = np.asarray(work.get_masses(), dtype=float)
     sqrt_m = np.sqrt(masses)[:, None]
 
+    # Measure start/end lengths on active bonds
+    bond_spans: list[tuple[int, int, float, float]] = []
+    if reacting_bonds:
+        for i, j in reacting_bonds:
+            dr = float(np.linalg.norm(r_pos[j] - r_pos[i]))
+            dp = float(np.linalg.norm(p_pos[j] - p_pos[i]))
+            if abs(dr - dp) > 0.15:
+                bond_spans.append((i, j, dr, dp))
+
     cum_arc = 0.0
     prev_pos = r_pos.copy()
+    cur_pos = r_pos.copy()
     for k in range(n_frames):
-        # Smooth cosine easing makes frame pacing natural at start/end
         t = k / max(n_frames - 1, 1)
-        pos = (1.0 - t) * r_pos + t * p_pos
+        if k == 0:
+            pos = r_pos.copy()
+        elif k == n_frames - 1 and not bond_spans:
+            pos = p_pos.copy()
+        elif bond_spans:
+            restraints = [(i, j, (1.0 - t) * dr + t * dp) for i, j, dr, dp in bond_spans]
+            r_calc = RestrainedBondCalculator(calc, restraints=restraints, k_spring=28.0)
+            relax_at = Atoms(symbols=symbols, positions=cur_pos.copy())
+            relax_at.info["charge"] = int(charge)
+            relax_at.info["spin"] = int(spin_multiplicity)
+            relax_at.calc = r_calc
+            try:
+                opt = BFGS(relax_at, logfile=None)
+                opt.run(fmax=0.10, steps=18)
+            except Exception as exc:
+                logger.warning("Barrierless relaxed scan frame %d exited early: %s", k, exc)
+            pos = relax_at.get_positions().copy()
+        else:
+            pos = (1.0 - t) * r_pos + t * p_pos
+
+        cur_pos = pos.copy()
         work.set_positions(pos)
         e = float(work.get_potential_energy())
         if k > 0:

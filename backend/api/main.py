@@ -187,9 +187,21 @@ def create_app(
                     for part in req.reactant_smiles.split(".")
                     if (m := Chem.MolFromSmiles(part.strip())) is not None
                 )
-            mult = 1 if req.spin_multiplicity is None else req.spin_multiplicity
-            solvent = (req.solvent or ("water" if charge != 0 else "gas")).strip().lower()
-            is_ionic = req.is_ionic if req.is_ionic is not None else (charge != 0)
+            from backend.chem.calculators import detect_charge_separation
+            from rdkit import Chem
+
+            if req.spin_multiplicity is None:
+                total_e = sum(
+                    sum(a.GetAtomicNum() for a in Chem.AddHs(m).GetAtoms()) - Chem.GetFormalCharge(m)
+                    for part in req.reactant_smiles.split(".")
+                    if (m := Chem.MolFromSmiles(part.strip())) is not None
+                )
+                mult = 2 if (total_e % 2 == 1) else 1
+            else:
+                mult = req.spin_multiplicity
+            charge_sep = detect_charge_separation(req.reactant_smiles, req.product_smiles)
+            solvent = (req.solvent or ("water" if (charge != 0 or charge_sep) else "gas")).strip().lower()
+            is_ionic = req.is_ionic if req.is_ionic is not None else (charge != 0 or charge_sep)
             step = ElementaryStep(
                 step_index=req.step_index or 1,
                 name="Direct Elementary Step",

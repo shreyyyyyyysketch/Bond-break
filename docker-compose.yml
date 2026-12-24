@@ -61,6 +61,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       DATABASE_URL: postgresql://bondbreak:bondbreak_dev_password@postgres:5432/bondbreak
       WORKER_BACKEND: celery
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     command:
       [
         "celery",
