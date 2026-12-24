@@ -16,7 +16,7 @@ import os
 from typing import Any
 
 APP_NAME = os.getenv("MODAL_APP_NAME", "bondbreak-v6")
-GPU_TYPE = os.getenv("MODAL_GPU_TYPE", "T4")
+GPU_TYPE: str | None = os.getenv("MODAL_GPU_TYPE", "").strip() or None
 MAX_CONTAINERS = int(os.getenv("MODAL_MAX_CONTAINERS", "4"))
 
 try:

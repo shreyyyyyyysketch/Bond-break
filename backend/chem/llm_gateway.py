@@ -475,6 +475,25 @@ class LLMGateway:
             "or try a built-in example (SN2 substitution, Aldol condensation, Diels-Alder, Proton transfer)."
         )
 
+    def _create_with_fallback(self, client: Any, **kwargs: Any) -> tuple[Any, str]:
+        candidates: list[str] = [self.settings.groq_model]
+        for fallback in ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+            if fallback not in candidates:
+                candidates.append(fallback)
+        last_exc: Exception | None = None
+        for model_id in candidates:
+            try:
+                comp = client.chat.completions.create(model=model_id, **kwargs)
+                return comp, model_id
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "model_not_found" in msg or "does not exist" in msg or "404" in msg:
+                    logger.warning("Groq model '%s' unavailable; trying next fallback model.", model_id)
+                    last_exc = exc
+                    continue
+                raise
+        raise last_exc or RuntimeError("No available Groq model found.")
+
     def _call_groq_decompose(
         self, client: Any, reaction_text: str, solvent_override: str | None
     ) -> ReactionPlan:
@@ -496,11 +515,11 @@ class LLMGateway:
                         "content": f"Your previous output failed strict schema validation: {last_error}. Fix it and output ONLY valid JSON.",
                     }
                 )
-            completion = client.chat.completions.create(
-                model=self.settings.groq_model,
+            completion, _used_model = self._create_with_fallback(
+                client,
                 messages=messages,
                 temperature=0.1,
-                max_tokens=2048,
+                max_tokens=4096,
                 response_format={"type": "json_object"},
             )
             raw = completion.choices[0].message.content or ""
@@ -525,7 +544,7 @@ class LLMGateway:
         if client is None:
             reply = (
                 "GROQ_API_KEY is not configured in this environment, so live LLM Q&A is unavailable. "
-                "Configure GROQ_API_KEY to enable interactive Llama-3.3-70B explanations."
+                "Configure GROQ_API_KEY to enable interactive Groq LLM explanations."
             )
             if context:
                 reply += f" Active context: {context[:240]}"
@@ -537,14 +556,14 @@ class LLMGateway:
         for m in messages:
             api_messages.append({"role": m.role, "content": m.content})
 
-        completion = client.chat.completions.create(
-            model=self.settings.groq_model,
+        completion, used_model = self._create_with_fallback(
+            client,
             messages=api_messages,
             temperature=0.3,
             max_tokens=900,
         )
         return ChatResponse(
             reply=completion.choices[0].message.content or "",
-            model=self.settings.groq_model,
+            model=used_model,
             source="groq",
         )

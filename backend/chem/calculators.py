@@ -211,6 +211,11 @@ class MockSolventPerturbationCalc(Calculator):
 
 
 def _load_mace_omol_calculator(charge: int, spin_multiplicity: int, model_path: str = "") -> Calculator:
+    import torch  # type: ignore
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU not available; skipping GPU MACE-OMol25 load.")
+
     from mace.calculators import MACECalculator, mace_omol  # type: ignore
 
     if model_path:
@@ -391,10 +396,27 @@ def build_calculator_bundle(
             ) from exc
 
     if mlip_calc is None:
-        raise RuntimeError(
-            f"MLIP backend '{cfg.mlip_backend}' is not installed on this host. "
-            "Deploy on a GPU worker (`WORKER_BACKEND=modal|celery`) or set MLIP_BACKEND=mock for testing."
-        )
+        try:
+            xtb_gas = _load_xtb_calculator("gas", charge, spin_multiplicity, cfg.xtb_method)
+            sp_solv = None
+            solv_mode = "gas_only"
+            calc_label = "gfn2_xtb_fallback"
+            if use_solvation:
+                sp_solv = _load_xtb_calculator(norm_solv, charge, spin_multiplicity, cfg.xtb_method)
+                solv_mode = "gas_plus_sp_alpb"
+                calc_label = f"gfn2_xtb+sp_alpb({norm_solv})_fallback"
+            return {
+                "calculator": xtb_gas,
+                "gas_calculator": xtb_gas,
+                "sp_solv_calculator": sp_solv,
+                "sp_gas_calculator": xtb_gas if use_solvation else None,
+                "solvation_mode": solv_mode,
+                "calculator_used": calc_label,
+            }
+        except Exception as exc:
+            raise RuntimeError(
+                f"MLIP backend '{cfg.mlip_backend}' is not available on this host and xTB fallback failed: {exc}"
+            ) from exc
 
     sp_solv = None
     sp_gas = None

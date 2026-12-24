@@ -149,6 +149,10 @@ def create_app(
             "queue_length": store.queue_length(),
         }
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(status_code=204)
+
     # ── Multi-Step Mechanism Decomposition ────────────────────────────────────
 
     @app.post("/api/decompose", response_model=ReactionPlan)
