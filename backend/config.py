@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    pipeline_version: str = "7.0.0-p2"
+    pipeline_version: str = "7.0.0-p3"
 
     # Worker backend
     worker_backend: Literal["modal", "celery", "local"] = "local"
@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     xtb_method: str = "GFN2-xTB"
     single_point_refinement_backend: Literal["auto", "mace_omol", "aimnet2", "disabled"] = "auto"
     temperature_k: float = 298.15
+
+    # Conformer Search (Phase 3)
+    enable_conformer_search: bool = True
+    max_conformer_seeds: int = 4
 
     # Fast Lane Generative TS
     generative_ts_model: Literal["react_ot", "ts_dfm", "disabled"] = "react_ot"

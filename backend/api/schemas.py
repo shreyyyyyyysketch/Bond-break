@@ -154,10 +154,40 @@ class RefinementReport(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-class SimulationResult(BaseModel):
-    """Complete BondBreak v7.0 Phase 2 simulation output payload."""
+class ConformerCandidate(BaseModel):
+    """Single conformer TS seed ranked by Boltzmann population."""
 
-    pipeline_version: str = "7.0.0-p2"
+    label: str
+    rel_energy_kcal: float
+    ddg_kcal: float
+    population_pct: float
+
+
+class SelectivityReport(BaseModel):
+    """Boltzmann selectivity report across reactive conformer TS seeds."""
+
+    temperature_k: float = 298.15
+    best_label: str
+    best_ddg_kcal: float = 0.0
+    n_candidates: int
+    summary: str = ""
+    candidates: list[ConformerCandidate] = Field(default_factory=list)
+
+
+class StepwiseSuggestion(BaseModel):
+    """Automatic stepwise-vs-concerted intermediate split suggestion."""
+
+    detected: bool = False
+    mechanism_type: str | None = None
+    intermediate_smiles: str | None = None
+    reason: str = ""
+    suggested_steps: list[ElementaryStep] = Field(default_factory=list)
+
+
+class SimulationResult(BaseModel):
+    """Complete BondBreak v7.0 Phase 3 simulation output payload."""
+
+    pipeline_version: str = "7.0.0-p3"
     cache_key: str
     cache_hit: bool = False
     reaction_name: str
@@ -199,6 +229,8 @@ class SimulationResult(BaseModel):
     endpoint_check: EndpointCheck
     thermo: ThermoReport | None = None
     refinement: RefinementReport | None = None
+    selectivity: SelectivityReport | None = None
+    stepwise_suggestion: StepwiseSuggestion | None = None
     confidence_tier: Literal["high", "draft", "unverified"] = "draft"
     share_url: str | None = None
     bonds_v2: list[list[BondRecord]] = Field(default_factory=list)

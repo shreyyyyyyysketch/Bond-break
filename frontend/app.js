@@ -230,6 +230,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('closeStepsBtn').addEventListener('click', () => {
     document.getElementById('stepsPanel').hidden = true;
   });
+  document.getElementById('splitStepwiseBtn').addEventListener('click', applyStepwiseSuggestion);
 
   // Queue / SSE band controls
   document.getElementById('toggleLogBtn').addEventListener('click', () => {
@@ -532,6 +533,40 @@ function renderPlanSteps(plan) {
   });
 
   panel.hidden = false;
+}
+
+function applyStepwiseSuggestion() {
+  const sw = activeResult && activeResult.stepwise_suggestion;
+  if (!sw || !sw.detected || !Array.isArray(sw.suggested_steps) || !sw.suggested_steps.length) return;
+
+  const steps = sw.suggested_steps.map((s, idx) => ({
+    step_index: s.step_index ?? (idx + 1),
+    name: s.name || `Step ${idx + 1}`,
+    description: s.description || '',
+    reactant_smiles: s.reactant_smiles || '',
+    product_smiles: s.product_smiles || '',
+    total_charge: s.total_charge ?? 0,
+    spin_multiplicity: s.spin_multiplicity ?? 1,
+    solvent: s.solvent || activeResult.solvent || 'gas',
+    reaction_class: s.reaction_class || 'stepwise',
+    is_ionic: Boolean(s.is_ionic),
+  }));
+  const first = steps[0] || {};
+  const mechLabel = sw.mechanism_type
+    ? String(sw.mechanism_type).replace(/_/g, ' ').toUpperCase()
+    : 'Stepwise';
+  const plan = {
+    reaction_name: `${activeResult.reaction_name || 'Reaction'} (${mechLabel})`,
+    solvent: first.solvent || activeResult.solvent || 'gas',
+    total_charge: first.total_charge ?? 0,
+    spin_multiplicity: first.spin_multiplicity ?? 1,
+    rationale: sw.reason || '',
+    source: 'stepwise_detector',
+    elementary_steps: steps,
+  };
+  activePlan = plan;
+  renderPlanSteps(plan);
+  document.getElementById('stepsPanel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 async function runAllStepsSequentially() {
@@ -918,6 +953,36 @@ function onSimulationComplete(result) {
     ? `${fmtSigned1(thermo.delta_g_rxn_kcal)} kcal/mol`
     : '—';
 
+  const telSelectivity = document.getElementById('telSelectivity');
+  if (telSelectivity) {
+    const sel = result.selectivity || null;
+    const cands = Array.isArray(sel?.candidates) ? sel.candidates : [];
+    if (cands.length > 1) {
+      const sorted = [...cands].sort((a, b) => {
+        const ea = a.rel_energy_kcal ?? a.ddg_kcal ?? 0;
+        const eb = b.rel_energy_kcal ?? b.ddg_kcal ?? 0;
+        return Number(ea) - Number(eb);
+      });
+      const top1 = sorted[0];
+      const top2 = sorted[1];
+      const top1Label = String(top1.label || 'conformer').replace(/_/g, ' ');
+      const pop = top1.population_pct != null ? `${Math.round(Number(top1.population_pct))}%` : '';
+      const ddgVal = top2.ddg_kcal != null ? Number(top2.ddg_kcal) : Number(top2.rel_energy_kcal);
+      if (Number.isFinite(ddgVal)) {
+        const ddgStr = `ΔΔG‡ ${ddgVal >= 0 ? '+' : ''}${ddgVal.toFixed(1)}`;
+        telSelectivity.textContent = pop ? `${top1Label} (${pop}) · ${ddgStr}` : `${top1Label} · ${ddgStr}`;
+      } else {
+        telSelectivity.textContent = sel.summary || (pop ? `${top1Label} (${pop})` : top1Label);
+      }
+      telSelectivity.title = sel.summary || sorted
+        .map((c) => `${String(c.label || '').replace(/_/g, ' ')}: ${c.population_pct != null ? `${Number(c.population_pct).toFixed(1)}%` : '—'} (${c.ddg_kcal != null ? fmtSigned1(c.ddg_kcal) : '0.0'} kcal/mol)`)
+        .join(' · ');
+    } else {
+      telSelectivity.textContent = '—';
+      telSelectivity.title = '';
+    }
+  }
+
   document.getElementById('telLabel').textContent = fullLabel;
   const telMode = document.getElementById('telMode');
   if (isBarrierless) {
@@ -953,6 +1018,39 @@ function onSimulationComplete(result) {
   } else {
     warnStrip.hidden = true;
     if (noticeCount) noticeCount.hidden = true;
+  }
+
+  // 1-click stepwise split suggestion banner
+  const swBanner = document.getElementById('stepwiseBanner');
+  if (swBanner) {
+    const sw = result.stepwise_suggestion;
+    const swSteps = Array.isArray(sw?.suggested_steps) ? sw.suggested_steps : [];
+    if (sw?.detected && swSteps.length) {
+      const nSteps = swSteps.length;
+      const headEl = document.getElementById('stepwiseHeading');
+      const intEl = document.getElementById('stepwiseInt');
+      const reasonEl = document.getElementById('stepwiseReason');
+      const splitBtn = document.getElementById('splitStepwiseBtn');
+      if (headEl) headEl.textContent = `Suggested ${nSteps}-step path`;
+      if (intEl) {
+        const intSmiles = (sw.intermediate_smiles || '').trim();
+        intEl.textContent = intSmiles;
+        intEl.hidden = !intSmiles;
+      }
+      if (reasonEl) {
+        const reasonTxt = (sw.reason || '').trim();
+        reasonEl.textContent = reasonTxt;
+        reasonEl.hidden = !reasonTxt;
+      }
+      if (splitBtn) splitBtn.textContent = `Split into ${nSteps} steps`;
+      swBanner.hidden = false;
+    } else {
+      const intEl = document.getElementById('stepwiseInt');
+      const reasonEl = document.getElementById('stepwiseReason');
+      if (intEl) { intEl.textContent = ''; intEl.hidden = true; }
+      if (reasonEl) { reasonEl.textContent = ''; reasonEl.hidden = true; }
+      swBanner.hidden = true;
+    }
   }
 
   // Element swatches inside style popover

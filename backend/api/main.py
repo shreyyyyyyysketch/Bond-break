@@ -352,6 +352,67 @@ def create_app(
         cached["share_url"] = f"/r/{cache_key}"
         return JSONResponse(status_code=200, content=cached)
 
+    @app.get("/api/reactions/{cache_key}/card")
+    async def get_cached_reaction_card(cache_key: str, store: JobStore = Depends(get_store)) -> JSONResponse:
+        cached = store.get_cached_result(cache_key)
+        if cached is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error_code": "REACTION_NOT_FOUND", "error": f"Reaction '{cache_key}' not found."},
+            )
+        thermo = cached.get("thermo") if isinstance(cached.get("thermo"), dict) else {}
+        refinement = cached.get("refinement") if isinstance(cached.get("refinement"), dict) else {}
+        method = (
+            refinement.get("refined_method")
+            if refinement.get("refined") and refinement.get("refined_method")
+            else refinement.get("draft_method") or cached.get("calculator_used") or ""
+        )
+        card = {
+            "cache_key": cache_key,
+            "reaction_name": cached.get("reaction_name", ""),
+            "reaction_label": cached.get("reaction_label", ""),
+            "solvent": cached.get("solvent", "gas"),
+            "barrier_kcal": cached.get("barrier_kcal"),
+            "delta_g_ddagger_kcal": thermo.get("delta_g_ddagger_kcal"),
+            "half_life_label": thermo.get("half_life_label", ""),
+            "confidence_tier": cached.get("confidence_tier", "unverified"),
+            "estimated_mae_kcal": refinement.get("estimated_mae_kcal", ""),
+            "method": method,
+            "is_barrierless": bool(cached.get("is_barrierless", False)),
+            "share_url": f"/r/{cache_key}",
+        }
+        return JSONResponse(status_code=200, content=card)
+
+    @app.get("/api/benchmark/summary")
+    async def get_benchmark_summary() -> JSONResponse:
+        bench_path = Path(__file__).resolve().parents[2] / "benchmarks" / "reactions.json"
+        if not bench_path.exists():
+            return JSONResponse(
+                status_code=200,
+                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": []},
+            )
+        try:
+            reactions = json.loads(bench_path.read_text(encoding="utf-8"))
+            if not isinstance(reactions, list):
+                reactions = []
+        except Exception:
+            logger.warning("Failed to read benchmark reactions file at %s", bench_path, exc_info=True)
+            return JSONResponse(
+                status_code=200,
+                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": []},
+            )
+        total = len(reactions)
+        core_count = sum(1 for r in reactions if isinstance(r, dict) and r.get("subset") == "core")
+        return JSONResponse(
+            status_code=200,
+            content={
+                "total": total,
+                "core_count": core_count,
+                "subsets": {"core": core_count, "full": total - core_count},
+                "reactions": reactions,
+            },
+        )
+
     # ── Job Polling Fallback ──────────────────────────────────────────────────
 
     @app.get("/api/jobs/{job_id}", response_model=JobStatusResponse)

@@ -350,6 +350,7 @@
               <div class="tel-row"><dt>ΔH‡ / TΔS‡</dt><dd id="telThermo">—</dd></div>
               <div class="tel-row"><dt>Eyring k / t½</dt><dd id="telKinetics">—</dd></div>
               <div class="tel-row"><dt>ΔG° (298 K)</dt><dd id="telDeltaG">—</dd></div>
+              <div class="tel-row"><dt>Conformers</dt><dd id="telSelectivity">—</dd></div>
               <div class="tel-row"><dt>Classification</dt><dd id="telLabel">—</dd></div>
               <div class="tel-row"><dt>Reaction Mode</dt><dd id="telMode">—</dd></div>
               <div class="tel-row"><dt>Solver Lane</dt><dd id="telLane">—</dd></div>
@@ -360,6 +361,13 @@
             <div id="warningStrip" class="warning-note" style="margin-top:10px;" hidden></div>
           </div>
         </details>
+
+        <div id="stepwiseBanner" class="stepwise-banner" hidden>
+          <div id="stepwiseHeading" class="stepwise-head">Suggested 2-step path</div>
+          <div id="stepwiseInt" class="stepwise-int mono subtle" hidden></div>
+          <div id="stepwiseReason" class="stepwise-reason"></div>
+          <button id="splitStepwiseBtn" class="btn btn-outline btn-sm stepwise-btn" type="button">Split into 2 steps</button>
+        </div>
       </aside>
     </main>
 

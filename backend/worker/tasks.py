@@ -15,7 +15,9 @@ from backend.api.schemas import (
     EndpointCheck,
     FrequencyReport,
     RefinementReport,
+    SelectivityReport,
     SimulationResult,
+    StepwiseSuggestion,
     ThermoReport,
 )
 from backend.chem.bond_tracker import smooth_trajectory_spline, track_trajectory_bonds
@@ -25,6 +27,7 @@ from backend.chem.calculators import (
     build_calculator_bundle,
     detect_charge_separation,
 )
+from backend.chem.conformers import rank_conformer_seeds, should_run_conformer_search
 from backend.chem.gatekeeper import GatekeeperError, validate_reaction_step
 from backend.chem.mapping_3d import (
     AtomMappingError,
@@ -33,6 +36,7 @@ from backend.chem.mapping_3d import (
     permute_equivalent_atoms_hungarian,
 )
 from backend.chem.refinement import determine_confidence_tier, refine_r_ts_p
+from backend.chem.stepwise import detect_stepwise_suggestion
 from backend.chem.thermochemistry import compute_reaction_thermochemistry
 from backend.chem.ts_refine_irc import (
     check_reactant_collapse,
@@ -453,6 +457,59 @@ def run_simulation_pipeline(
         logger.warning("Confidence tier check failed for %s: %s", cache_key, exc)
         confidence_tier = "draft" if ((freq_report.verified_ts and ep_check.verified) or (is_barrierless and ep_check.verified)) else "unverified"
 
+    # 10. Phase 3: Lightweight conformer selectivity ranking (only when beneficial on real calculators)
+    selectivity_report: SelectivityReport | None = None
+    if (
+        cfg.enable_conformer_search
+        and not is_barrierless
+        and cfg.mlip_backend != "mock"
+        and should_run_conformer_search(
+            reaction_class=step.reaction_class,
+            reactant_smiles=gk.canonical_reactant_smiles,
+            is_unimolecular=gk.is_unimolecular,
+        )
+    ):
+        try:
+            emit("selectivity", 96, "Ranking conformer TS seeds by Boltzmann population...")
+            sel_dict = rank_conformer_seeds(
+                symbols=complex3d.symbols,
+                r_pos=r_frame,
+                p_pos=p_frame,
+                calc=active_calc,
+                charge=step.total_charge,
+                spin_multiplicity=step.spin_multiplicity,
+                reacting_bonds=reacting_bonds,
+                max_seeds=cfg.max_conformer_seeds,
+                temperature_k=cfg.temperature_k,
+                relax_steps=0,
+            )
+            selectivity_report = SelectivityReport.model_validate(sel_dict)
+        except Exception as exc:
+            logger.warning("Conformer selectivity ranking failed for %s: %s", cache_key, exc)
+            warnings.append(f"Conformer selectivity skipped due to error: {exc}")
+
+    # 11. Phase 3: Automatic stepwise-vs-concerted intermediate suggestion after strict TS gate
+    stepwise_suggestion: StepwiseSuggestion | None = None
+    if not is_barrierless and not (freq_report.verified_ts and ep_check.verified):
+        try:
+            sw_dict = detect_stepwise_suggestion(
+                reactant_smiles=gk.canonical_reactant_smiles,
+                product_smiles=gk.canonical_product_smiles,
+                total_charge=step.total_charge,
+                spin_multiplicity=step.spin_multiplicity,
+                solvent=step.solvent,
+                reaction_class=step.reaction_class,
+                is_barrierless=is_barrierless,
+                verified_ts=freq_report.verified_ts,
+                ep_verified=ep_check.verified,
+                barrier_kcal=eff_barrier_kcal,
+            )
+            stepwise_suggestion = StepwiseSuggestion.model_validate(sw_dict)
+            if stepwise_suggestion.detected and stepwise_suggestion.reason:
+                warnings.append(stepwise_suggestion.reason)
+        except Exception as exc:
+            logger.warning("Stepwise suggestion check failed for %s: %s", cache_key, exc)
+
     share_url = f"/r/{cache_key}"
 
     result = SimulationResult(
@@ -498,6 +555,8 @@ def run_simulation_pipeline(
         endpoint_check=ep_check,
         thermo=thermo_report,
         refinement=refinement_report,
+        selectivity=selectivity_report,
+        stepwise_suggestion=stepwise_suggestion,
         confidence_tier=confidence_tier,  # type: ignore[arg-type]
         share_url=share_url,
         bonds_v2=bonds_v2,

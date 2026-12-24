@@ -46,7 +46,7 @@ def test_health_endpoint():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"] == "7.0.0-p2"
+    assert body["version"] == "7.0.0-p3"
     assert body["worker_backend"] == "local"
 
 
@@ -105,7 +105,7 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     job_id = accepted["job_id"]
     cache_key = accepted["cache_key"]
 
-    # 2. Polling fallback returns completed job with full trajectory + Phase 2 metadata
+    # 2. Polling fallback returns completed job with full trajectory + Phase 2/3 metadata
     poll = client.get(f"/api/jobs/{job_id}")
     assert poll.status_code == 200
     job = poll.json()
@@ -113,7 +113,7 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     assert job["pct"] == 100
     assert len(job["logs"]) >= 5
     res = job["result"]
-    assert res["pipeline_version"] == "7.0.0-p2"
+    assert res["pipeline_version"] == "7.0.0-p3"
     assert res["frequency_report"]["verified_ts"] is True
     assert res["endpoint_check"]["verified"] is True
     assert res["share_url"] == f"/r/{cache_key}"
@@ -124,6 +124,8 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     assert res["refinement"] is not None
     assert res["refinement"]["refined"] is False
     assert "estimated_mae_kcal" in res["refinement"]
+    assert "selectivity" in res
+    assert "stepwise_suggestion" in res
 
     # 3. Full SSE stream replay
     sse_full = client.get(f"/api/jobs/{job_id}/stream?once=true")
@@ -171,14 +173,58 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     assert hit_body["thermo"] is not None
     assert hit_body["refinement"] is not None
     assert hit_body["confidence_tier"] == "draft"
+    assert "selectivity" in hit_body
+    assert "stepwise_suggestion" in hit_body
 
     rxn_miss = client.get("/api/reactions/00000000000000000000000000000000")
     assert rxn_miss.status_code == 404
+
+    # 6b. Lightweight provenance card endpoint (200 hit + 404 miss)
+    card_hit = client.get(f"/api/reactions/{cache_key}/card")
+    assert card_hit.status_code == 200
+    card = card_hit.json()
+    for field in (
+        "cache_key",
+        "reaction_name",
+        "reaction_label",
+        "solvent",
+        "barrier_kcal",
+        "delta_g_ddagger_kcal",
+        "half_life_label",
+        "confidence_tier",
+        "estimated_mae_kcal",
+        "method",
+        "is_barrierless",
+        "share_url",
+    ):
+        assert field in card
+    assert card["cache_key"] == cache_key
+    assert card["share_url"] == f"/r/{cache_key}"
+    assert card["confidence_tier"] == "draft"
+    assert card["is_barrierless"] is False
+
+    card_miss = client.get("/api/reactions/00000000000000000000000000000000/card")
+    assert card_miss.status_code == 404
 
     # 7. Permanent shareable HTML route serves frontend SPA
     html_res = client.get(f"/r/{cache_key}")
     assert html_res.status_code == 200
     assert "text/html" in html_res.headers["content-type"]
+
+
+def test_benchmark_summary_endpoint():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+    r = client.get("/api/benchmark/summary")
+    assert r.status_code == 200
+    body = r.json()
+    for key in ("total", "core_count", "subsets", "reactions"):
+        assert key in body
+    assert isinstance(body["reactions"], list)
+    assert body["total"] == len(body["reactions"])
+    if body["total"] > 0:
+        assert body["subsets"]["core"] == body["core_count"]
+        assert body["subsets"]["full"] == body["total"] - body["core_count"]
 
 
 def test_chat_endpoint_offline_fallback():
