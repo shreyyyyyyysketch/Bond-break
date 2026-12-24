@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BondBreak v6.1 — MLIP Transition State &amp; IRC Simulator</title>
+  <meta name="description" content="Async MLIP-powered 3D chemical reaction transition state (TS) and Intrinsic Reaction Coordinate (IRC) simulation platform with Sella refinement, xTB-ALPB solvation, and SSE streaming." />
+  <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1 class="logo">BondBreak<span class="logo-version">v6.1</span></h1>
+      <div class="tagline">MLIP · Sella TS · Bidirectional IRC · Async GPU Queue</div>
+      <div class="header-meta">
+        <span class="meta-pill accent" id="backendPill">Checking API…</span>
+        <span class="meta-pill" id="mobilePerfPill">Detecting Device…</span>
+        <span class="meta-pill">Alvarez Dual-Threshold Bonds</span>
+      </div>
+    </header>
+
+    <!-- Input Panel -->
+    <section class="panel">
+      <div class="panel-label" style="margin-bottom: 10px;">Reaction Input (Natural Language or SMILES &gt;&gt; SMILES)</div>
+      <div class="input-row">
+        <input id="rxnInput" type="text" placeholder="e.g. aldol condensation, SN2 substitution, or CBr.[OH-]>>CO.[Br-]" autocomplete="off" />
+        <button id="decomposeBtn" class="btn btn-secondary" type="button" onclick="handleDecomposeOrSimulate()">Decompose</button>
+        <button id="simulateBtn" class="btn btn-primary" type="button" onclick="handleDecomposeOrSimulate()">Simulate</button>
+      </div>
+
+      <div class="options-row">
+        <label class="opt-group" for="solventSelect">
+          Solvent
+          <select id="solventSelect">
+            <option value="">Auto</option>
+            <option value="gas">Gas phase</option>
+            <option value="water">Water</option>
+            <option value="acetonitrile">Acetonitrile</option>
+            <option value="dmso">DMSO</option>
+            <option value="ethanol">Ethanol</option>
+            <option value="methanol">Methanol</option>
+            <option value="thf">THF</option>
+            <option value="chloroform">Chloroform</option>
+            <option value="dcm">DCM</option>
+            <option value="toluene">Toluene</option>
+            <option value="hexane">Hexane</option>
+          </select>
+        </label>
+        <label class="opt-group" style="cursor:pointer;">
+          <input type="checkbox" id="forceRecomputeChk" />
+          Bypass cache
+        </label>
+      </div>
+
+      <div class="examples">
+        <button type="button" class="example-chip" onclick="setExample(this)">SN2 substitution</button>
+        <button type="button" class="example-chip" onclick="setExample(this)">aldol condensation</button>
+        <button type="button" class="example-chip" onclick="setExample(this)">Diels-Alder cycloaddition</button>
+        <button type="button" class="example-chip" onclick="setExample(this)">proton transfer</button>
+        <button type="button" class="example-chip" onclick="setExample(this)">HCN isomerization</button>
+      </div>
+
+      <div id="statusLine"></div>
+    </section>
+
+    <!-- Multi-Step Mechanism Selector -->
+    <section class="panel" id="stepsPanel">
+      <div class="panel-header">
+        <div>
+          <div class="panel-label">Elementary Step Decomposition (1 TS per Step)</div>
+          <div id="planMeta" style="font-size:0.74rem;margin-top:4px;color:var(--text);"></div>
+        </div>
+        <button id="runAllStepsBtn" class="btn btn-primary btn-sm" type="button" onclick="runAllStepsSequentially()">Run All Sequentially</button>
+      </div>
+      <div id="planRationale" style="font-size:0.7rem;color:var(--muted);"></div>
+      <div class="steps-grid" id="stepsGrid"></div>
+    </section>
+
+    <!-- GPU Waiting Room & Real SSE Progress Panel -->
+    <section class="panel" id="queuePanel">
+      <div class="waiting-banner">
+        <div>
+          <div class="queue-title" id="queueTitle">Position #1 in GPU queue...</div>
+          <div class="queue-sub" id="queueSub">Connecting to SSE stream…</div>
+        </div>
+        <div style="text-align:right;font-size:0.65rem;color:var(--muted);">
+          <div id="queueWorkerTag">worker: local</div>
+          <div id="elapsedLabel">0.0s elapsed</div>
+        </div>
+      </div>
+
+      <div class="progress-meta">
+        <span id="progressLabel">Waiting for worker…</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="stage-chips" id="stageChips"></div>
+      <div class="log-drawer" id="logDrawer"></div>
+    </section>
+
+    <!-- 3D Transition State & IRC Viewer -->
+    <section class="panel" id="viewerPanel">
+      <div class="viewer-toolbar">
+        <span class="panel-label">3D Transition State &amp; Bidirectional IRC</span>
+        <div class="opt-group">
+          <span>Speed</span>
+          <input type="range" id="speedSlider" min="1" max="10" value="5" oninput="updateSpeed(this.value)" />
+          <span id="speedLabel">5</span>
+        </div>
+      </div>
+
+      <div id="viewer"></div>
+
+      <div class="telemetry-strip" id="telemetryStrip"></div>
+      <div id="resultWarnings" style="display:none;padding:8px 20px;font-size:0.66rem;color:var(--warn);border-top:1px solid var(--border);"></div>
+
+      <div class="video-controls">
+        <button id="playBtn" class="play-btn" type="button" onclick="togglePlay()">⏸</button>
+        <input type="range" id="scrubber" min="0" value="0" oninput="scrubTo(this.value)" />
+        <span id="frameCounter" style="font-size:0.68rem;color:var(--muted);min-width:74px;text-align:right;">0/0</span>
+      </div>
+
+      <div class="export-bar">
+        <span class="panel-label" style="margin-right:4px;">Export</span>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="exportVideo()">.mp4 / .webm</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="exportGIF()">.gif</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="exportCSV()">.csv</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="exportXYZ()">.xyz</button>
+        <span class="export-status" id="exportStatus"></span>
+      </div>
+
+      <div id="legend"></div>
+    </section>
+
+    <!-- Energy Profile Panel -->
+    <section class="panel" id="energyPanel">
+      <div class="panel-header">
+        <span class="panel-label">Reaction Energy Profile (Gas vs. Solvated · Click to Scrub)</span>
+        <span id="barrierSummary" style="font-size:0.74rem;color:var(--accent);font-weight:700;"></span>
+      </div>
+      <canvas id="energyCanvas"></canvas>
+      <div class="energy-footer">
+        <span><span style="color:#7b8aa8;">---</span> Gas-phase MLIP</span>
+        <span><span style="color:#00f5c4;">───</span> Solvated (Δ-Solv / xTB-ALPB)</span>
+        <span><span style="color:#ff4d6d;">●</span> Verified TS Saddle Point</span>
+      </div>
+    </section>
+
+    <!-- Groq Chat -->
+    <section class="panel" id="chatPanel">
+      <div class="panel-header">
+        <span class="panel-label">Ask BondBreak AI (Groq Llama-3.3-70B)</span>
+      </div>
+      <div id="chatMessages"></div>
+      <div class="chat-row">
+        <input id="chatInput" type="text" placeholder="Ask about the TS geometry, imaginary mode, or solvation shift…" />
+        <button class="btn btn-primary btn-sm" type="button" onclick="askGroq()">Ask</button>
+      </div>
+    </section>
+
+    <footer>
+      BondBreak v6.1 · RDKit ETKDGv3/MMFF94 · MACE-OMol25 / AIMNet2 · Sella · xTB-ALPB · Groq · 3Dmol.js
+    </footer>
+  </div>
+
+  <script src="/static/gif_encoder.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
