@@ -122,10 +122,42 @@ class EndpointCheck(BaseModel):
     details: str = ""
 
 
-class SimulationResult(BaseModel):
-    """Complete BondBreak v6.1 simulation output payload."""
+class ThermoReport(BaseModel):
+    """RRHO / quasi-RRHO thermochemistry and Eyring kinetics report."""
 
-    pipeline_version: str = "7.0.0-p1"
+    temperature_k: float = 298.15
+    zpe_ts_kcal: float | None = None
+    delta_h_ddagger_kcal: float | None = None
+    t_delta_s_ddagger_kcal: float | None = None
+    delta_g_ddagger_kcal: float | None = None
+    delta_g_rxn_kcal: float | None = None
+    eyring_k_s_inv: float | None = None
+    half_life_s: float | None = None
+    half_life_label: str = ""
+    estimated_from_ts_only: bool = False
+    method_note: str = ""
+
+
+class RefinementReport(BaseModel):
+    """Two-tier Draft -> Refine 3-point single-point energy refinement report."""
+
+    refined: bool = False
+    draft_method: str = ""
+    refined_method: str | None = None
+    estimated_mae_kcal: str = ""
+    e_r_refined_kcal: float | None = None
+    e_ts_refined_kcal: float | None = None
+    e_p_refined_kcal: float | None = None
+    refined_barrier_kcal: float | None = None
+    refined_reaction_energy_kcal: float | None = None
+    delta_vs_draft_kcal: float | None = None
+    notes: list[str] = Field(default_factory=list)
+
+
+class SimulationResult(BaseModel):
+    """Complete BondBreak v7.0 Phase 2 simulation output payload."""
+
+    pipeline_version: str = "7.0.0-p2"
     cache_key: str
     cache_hit: bool = False
     reaction_name: str
@@ -165,6 +197,10 @@ class SimulationResult(BaseModel):
     e_prod_sep_kcal: float | None = None
     frequency_report: FrequencyReport
     endpoint_check: EndpointCheck
+    thermo: ThermoReport | None = None
+    refinement: RefinementReport | None = None
+    confidence_tier: Literal["high", "draft", "unverified"] = "draft"
+    share_url: str | None = None
     bonds_v2: list[list[BondRecord]] = Field(default_factory=list)
     bonds: list[list[list[float]]] = Field(default_factory=list, description="Legacy [i, j, order] solid bonds per frame.")
     warnings: list[str] = Field(default_factory=list)

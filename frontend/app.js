@@ -174,6 +174,7 @@ window.addEventListener('DOMContentLoaded', () => {
       else if (kind === 'gif') exportGIF();
       else if (kind === 'csv') exportCSV();
       else if (kind === 'xyz') exportXYZ();
+      else if (kind === 'share') sharePermalink();
     });
   });
 
@@ -307,6 +308,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
   initViewer();
   fetchHealth();
+
+  const shareMatch = location.pathname.match(/^\/r\/([a-f0-9]{16,64})$/i);
+  if (shareMatch) {
+    loadSharedReaction(shareMatch[1]);
+  }
 });
 
 function toggleAiDrawer(forceState) {
@@ -772,6 +778,14 @@ function onSimulationComplete(result) {
 
   const freq = result.frequency_report || {};
   const ep = result.endpoint_check || {};
+  const thermo = result.thermo || null;
+  const ref = result.refinement || null;
+  const isRefined = Boolean(ref && ref.refined && ref.refined_barrier_kcal != null);
+  const methodName = (ref && ref.refined && ref.refined_method)
+    ? ref.refined_method
+    : ((ref && ref.draft_method) || result.calculator_used || '');
+  const maeLabel = (ref && ref.estimated_mae_kcal) || '';
+  const confidenceTier = result.confidence_tier || 'draft';
   const isBarrierless = Boolean(result.is_barrierless);
   const fullLabel = result.reaction_label || (
     isBarrierless
@@ -798,7 +812,10 @@ function onSimulationComplete(result) {
   const badge = document.getElementById('tsClassBadge');
   const badgeDot = document.getElementById('tsClassDot');
   badge.hidden = false;
-  badge.title = fullLabel;
+  const titleParts = [fullLabel];
+  if (methodName) titleParts.push(maeLabel ? `${methodName} (${maeLabel})` : methodName);
+  if (confidenceTier) titleParts.push(`confidence: ${confidenceTier}`);
+  badge.title = titleParts.join(' · ');
   document.getElementById('tsClassText').textContent = shortLabel;
   if (isBarrierless) {
     badge.className = 'status-pill warn';
@@ -811,11 +828,33 @@ function onSimulationComplete(result) {
     badgeDot.className = 'dot error';
   }
 
-  // Right-rail KPIs
-  document.getElementById('kpiEa').textContent = isBarrierless ? '≈ 0.0' : result.barrier_kcal.toFixed(1);
-  document.getElementById('kpiEaSub').textContent = `kcal/mol · ${result.barrier_ev.toFixed(2)} eV`;
-  document.getElementById('kpiDe').textContent = `${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(1)}`;
-  const deEv = result.reaction_energy_kcal / 23.0605;
+  // Right-rail KPIs (prefer refined energies when available)
+  const displayBarrierKcal = isRefined ? Number(ref.refined_barrier_kcal) : Number(result.barrier_kcal || 0);
+  const displayBarrierEv = isRefined ? (displayBarrierKcal / 23.0605) : Number(result.barrier_ev || 0);
+  document.getElementById('kpiEa').textContent = isBarrierless ? '≈ 0.0' : displayBarrierKcal.toFixed(1);
+  document.getElementById('kpiEaSub').textContent = isRefined
+    ? `kcal/mol · ${displayBarrierEv.toFixed(2)} eV · ${ref.refined_method || 'refined'}`
+    : `kcal/mol · ${displayBarrierEv.toFixed(2)} eV`;
+
+  const kpiThermoSub = document.getElementById('kpiThermoSub');
+  if (kpiThermoSub) {
+    if (thermo && thermo.delta_g_ddagger_kcal != null && !isBarrierless) {
+      const dgTxt = `ΔG‡ ${Number(thermo.delta_g_ddagger_kcal).toFixed(1)} kcal/mol`;
+      kpiThermoSub.textContent = thermo.half_life_label
+        ? `${dgTxt} · t½ ${thermo.half_life_label}`
+        : dgTxt;
+      kpiThermoSub.hidden = false;
+    } else {
+      kpiThermoSub.textContent = '';
+      kpiThermoSub.hidden = true;
+    }
+  }
+
+  const displayDeKcal = (isRefined && ref.refined_reaction_energy_kcal != null)
+    ? Number(ref.refined_reaction_energy_kcal)
+    : Number(result.reaction_energy_kcal || 0);
+  document.getElementById('kpiDe').textContent = `${displayDeKcal >= 0 ? '+' : ''}${displayDeKcal.toFixed(1)}`;
+  const deEv = displayDeKcal / 23.0605;
   document.getElementById('kpiDeSub').textContent = `kcal/mol · ${deEv >= 0 ? '+' : ''}${deEv.toFixed(2)} eV`;
 
   // Compact primary telemetry (3 crisp rows)
@@ -837,7 +876,48 @@ function onSimulationComplete(result) {
 
   document.getElementById('telSolvent').textContent = result.solvent || 'gas';
 
-  // Technical details drawer
+  // Technical details drawer — provenance & RRHO thermochemistry
+  const telMethod = document.getElementById('telMethod');
+  if (methodName && maeLabel) {
+    telMethod.textContent = `${methodName} (${maeLabel})`;
+    telMethod.className = isRefined ? 'ok' : '';
+  } else if (methodName) {
+    telMethod.textContent = methodName;
+    telMethod.className = isRefined ? 'ok' : '';
+  } else {
+    telMethod.textContent = '—';
+    telMethod.className = '';
+  }
+
+  const telConfidence = document.getElementById('telConfidence');
+  telConfidence.textContent = confidenceTier || '—';
+  telConfidence.className = confidenceTier === 'high' ? 'ok' : (confidenceTier === 'unverified' ? 'err' : 'warn');
+
+  const telThermo = document.getElementById('telThermo');
+  if (thermo && (thermo.delta_h_ddagger_kcal != null || thermo.t_delta_s_ddagger_kcal != null)) {
+    const dh = thermo.delta_h_ddagger_kcal != null ? fmtSigned1(thermo.delta_h_ddagger_kcal) : '—';
+    const tds = thermo.t_delta_s_ddagger_kcal != null ? fmtSigned1(thermo.t_delta_s_ddagger_kcal) : '—';
+    telThermo.textContent = `${dh} / ${tds} kcal/mol`;
+  } else {
+    telThermo.textContent = '—';
+  }
+
+  const telKinetics = document.getElementById('telKinetics');
+  const kStr = thermo ? formatRateConstant(thermo.eyring_k_s_inv) : null;
+  const halfLife = (thermo && thermo.half_life_label) || '';
+  if (kStr && halfLife) {
+    telKinetics.textContent = `${kStr} · ${halfLife}`;
+  } else if (kStr || halfLife) {
+    telKinetics.textContent = kStr || halfLife;
+  } else {
+    telKinetics.textContent = '—';
+  }
+
+  const telDeltaG = document.getElementById('telDeltaG');
+  telDeltaG.textContent = (thermo && thermo.delta_g_rxn_kcal != null)
+    ? `${fmtSigned1(thermo.delta_g_rxn_kcal)} kcal/mol`
+    : '—';
+
   document.getElementById('telLabel').textContent = fullLabel;
   const telMode = document.getElementById('telMode');
   if (isBarrierless) {
@@ -1271,6 +1351,80 @@ function triggerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+function sharePermalink() {
+  if (!activeResult) return;
+  const key = activeResult.share_url
+    ? activeResult.share_url.replace(/^\/r\//, '')
+    : activeResult.cache_key;
+  if (!key) {
+    showExportToast('No shareable link available');
+    return;
+  }
+  const url = `${location.origin}/r/${key}`;
+
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand && document.execCommand('copy');
+      ta.remove();
+      if (ok) {
+        showExportToast('Copied shareable link');
+        return;
+      }
+    } catch {
+      // fall through to prompt
+    }
+    window.prompt?.('Copy shareable link:', url);
+    showExportToast(`Share: ${url}`);
+  };
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(url)
+      .then(() => showExportToast('Copied shareable link'))
+      .catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
+async function loadSharedReaction(key) {
+  setStatus('<span class="spinner"></span>Loading shared reaction…');
+  try {
+    const res = await fetch(`${API_BASE}/api/reactions/${encodeURIComponent(key)}`);
+    if (res.status === 404) {
+      setStatus('Shared reaction not found or expired.', 'warn');
+      return;
+    }
+    const data = await safeParseJson(res);
+    if (!res.ok) {
+      const errMsg = data?.detail?.error || data?.error || `HTTP ${res.status} ${res.statusText}`;
+      setStatus(`Could not load shared reaction: ${escapeHtml(errMsg)}`, 'warn');
+      return;
+    }
+
+    const rxnInput = document.getElementById('rxnInput');
+    if (rxnInput && data.canonical_reactant_smiles && data.canonical_product_smiles) {
+      rxnInput.value = `${data.canonical_reactant_smiles}>>${data.canonical_product_smiles}`;
+    }
+    const solventSel = document.getElementById('solventSelect');
+    if (solventSel && data.solvent) {
+      const hasOpt = Array.from(solventSel.options).some((opt) => opt.value === data.solvent);
+      if (hasOpt) solventSel.value = data.solvent;
+    }
+
+    hideQueuePanel();
+    onSimulationComplete(data);
+  } catch (e) {
+    setStatus(`Could not load shared reaction: ${escapeHtml(e.message)}`, 'warn');
+  }
+}
+
 function exportXYZ() {
   if (!activeResult) return;
   const lines = [];
@@ -1458,6 +1612,18 @@ async function safeParseJson(res) {
 function fmtSigned(n) {
   const val = Number(n) || 0;
   return `${val >= 0 ? '+' : ''}${val.toFixed(2)}`;
+}
+
+function fmtSigned1(n) {
+  const val = Number(n) || 0;
+  return `${val >= 0 ? '+' : ''}${val.toFixed(1)}`;
+}
+
+function formatRateConstant(k) {
+  if (k == null || !Number.isFinite(Number(k))) return null;
+  const val = Number(k);
+  if (val === 0) return '0 s⁻¹';
+  return `${val.toExponential(1).replace('e+', 'e')} s⁻¹`;
 }
 
 function escapeHtml(str) {

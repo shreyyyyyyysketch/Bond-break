@@ -46,7 +46,7 @@ def test_health_endpoint():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"] == "7.0.0-p1"
+    assert body["version"] == "7.0.0-p2"
     assert body["worker_backend"] == "local"
 
 
@@ -105,15 +105,25 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     job_id = accepted["job_id"]
     cache_key = accepted["cache_key"]
 
-    # 2. Polling fallback returns completed job with full trajectory
+    # 2. Polling fallback returns completed job with full trajectory + Phase 2 metadata
     poll = client.get(f"/api/jobs/{job_id}")
     assert poll.status_code == 200
     job = poll.json()
     assert job["status"] == "completed"
     assert job["pct"] == 100
     assert len(job["logs"]) >= 5
-    assert job["result"]["frequency_report"]["verified_ts"] is True
-    assert job["result"]["endpoint_check"]["verified"] is True
+    res = job["result"]
+    assert res["pipeline_version"] == "7.0.0-p2"
+    assert res["frequency_report"]["verified_ts"] is True
+    assert res["endpoint_check"]["verified"] is True
+    assert res["share_url"] == f"/r/{cache_key}"
+    assert res["confidence_tier"] == "draft"
+    assert res["thermo"] is not None
+    assert "delta_g_ddagger_kcal" in res["thermo"]
+    assert "half_life_label" in res["thermo"]
+    assert res["refinement"] is not None
+    assert res["refinement"]["refined"] is False
+    assert "estimated_mae_kcal" in res["refinement"]
 
     # 3. Full SSE stream replay
     sse_full = client.get(f"/api/jobs/{job_id}/stream?once=true")
@@ -148,7 +158,27 @@ def test_async_202_sse_replay_polling_and_200_canonical_cache_hit():
     cached = r2.json()
     assert cached["cache_hit"] is True
     assert cached["cache_key"] == cache_key
-    assert cached["frame_count"] == job["result"]["frame_count"]
+    assert cached["share_url"] == f"/r/{cache_key}"
+    assert cached["frame_count"] == res["frame_count"]
+
+    # 6. Permanent shareable reaction API lookup (200 hit + 404 miss)
+    rxn_hit = client.get(f"/api/reactions/{cache_key}")
+    assert rxn_hit.status_code == 200
+    hit_body = rxn_hit.json()
+    assert hit_body["cache_hit"] is True
+    assert hit_body["cache_key"] == cache_key
+    assert hit_body["share_url"] == f"/r/{cache_key}"
+    assert hit_body["thermo"] is not None
+    assert hit_body["refinement"] is not None
+    assert hit_body["confidence_tier"] == "draft"
+
+    rxn_miss = client.get("/api/reactions/00000000000000000000000000000000")
+    assert rxn_miss.status_code == 404
+
+    # 7. Permanent shareable HTML route serves frontend SPA
+    html_res = client.get(f"/r/{cache_key}")
+    assert html_res.status_code == 200
+    assert "text/html" in html_res.headers["content-type"]
 
 
 def test_chat_endpoint_offline_fallback():

@@ -1,6 +1,6 @@
 [project]
 name = "bondbreak"
-version = "7.0.0-p1"
+version = "7.0.0-p2"
 description = "Production-grade, async, MLIP-powered 3D chemical reaction transition state (TS) and IRC simulation platform."
 requires-python = ">=3.11"
 dependencies = [

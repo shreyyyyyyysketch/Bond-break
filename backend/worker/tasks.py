@@ -10,7 +10,14 @@ import numpy as np
 from ase import Atoms
 
 from backend.api.cache import JobStore
-from backend.api.schemas import ElementaryStep, EndpointCheck, FrequencyReport, SimulationResult
+from backend.api.schemas import (
+    ElementaryStep,
+    EndpointCheck,
+    FrequencyReport,
+    RefinementReport,
+    SimulationResult,
+    ThermoReport,
+)
 from backend.chem.bond_tracker import smooth_trajectory_spline, track_trajectory_bonds
 from backend.chem.calculators import (
     EV_TO_KCAL,
@@ -25,6 +32,8 @@ from backend.chem.mapping_3d import (
     kabsch_align,
     permute_equivalent_atoms_hungarian,
 )
+from backend.chem.refinement import determine_confidence_tier, refine_r_ts_p
+from backend.chem.thermochemistry import compute_reaction_thermochemistry
 from backend.chem.ts_refine_irc import (
     check_reactant_collapse,
     optimize_separated_fragments,
@@ -368,6 +377,84 @@ def run_simulation_pipeline(
             reaction_label = UNVERIFIED_TS_LABEL
             warnings.append(freq_report.reason)
 
+    # 9. Phase 2: Two-tier 3-point single-point refinement (R, TS, P only) + RRHO thermochemistry + confidence tier
+    r_frame = np.asarray(frames[0], dtype=float)
+    ts_frame = np.asarray(frames[ts_idx], dtype=float)
+    p_frame = np.asarray(frames[-1], dtype=float)
+
+    eff_refinement_backend = (
+        "disabled"
+        if (cfg.mlip_backend == "mock" and cfg.single_point_refinement_backend == "auto")
+        else cfg.single_point_refinement_backend
+    )
+    refinement_report: RefinementReport | None = None
+    try:
+        ref_dict = refine_r_ts_p(
+            symbols=complex3d.symbols,
+            r_pos=r_frame,
+            ts_pos=ts_frame,
+            p_pos=p_frame,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+            solvent=step.solvent,
+            draft_method=calc_used,
+            draft_barrier_kcal=barrier_kcal,
+            draft_rxn_energy_kcal=rxn_energy_kcal,
+            is_barrierless=is_barrierless,
+            refinement_backend=eff_refinement_backend,
+        )
+        refinement_report = RefinementReport.model_validate(ref_dict)
+    except Exception as exc:
+        logger.warning("3-point refinement failed for %s: %s", cache_key, exc)
+        warnings.append(f"Refinement skipped due to error: {exc}")
+
+    is_refined = bool(refinement_report and refinement_report.refined)
+    eff_barrier_kcal = (
+        refinement_report.refined_barrier_kcal
+        if (is_refined and refinement_report and refinement_report.refined_barrier_kcal is not None)
+        else barrier_kcal
+    )
+    eff_rxn_energy_kcal = (
+        refinement_report.refined_reaction_energy_kcal
+        if (is_refined and refinement_report and refinement_report.refined_reaction_energy_kcal is not None)
+        else rxn_energy_kcal
+    )
+
+    thermo_report: ThermoReport | None = None
+    try:
+        thermo_dict = compute_reaction_thermochemistry(
+            symbols=complex3d.symbols,
+            r_pos=r_frame,
+            ts_pos=ts_frame,
+            p_pos=p_frame,
+            r_freqs_cm1=None,
+            ts_freqs_cm1=freq_report.all_frequencies_cm1 or None,
+            p_freqs_cm1=None,
+            elec_barrier_kcal=eff_barrier_kcal,
+            elec_rxn_energy_kcal=eff_rxn_energy_kcal,
+            spin_multiplicity=step.spin_multiplicity,
+            is_barrierless=is_barrierless,
+            temperature_k=cfg.temperature_k,
+        )
+        thermo_report = ThermoReport.model_validate(thermo_dict)
+    except Exception as exc:
+        logger.warning("RRHO thermochemistry calculation failed for %s: %s", cache_key, exc)
+        warnings.append(f"Thermochemistry skipped due to error: {exc}")
+
+    try:
+        raw_tier = determine_confidence_tier(
+            is_barrierless=is_barrierless,
+            verified_ts=freq_report.verified_ts,
+            ep_verified=ep_check.verified,
+            is_refined=is_refined,
+        )
+        confidence_tier = raw_tier if raw_tier in ("high", "draft", "unverified") else "unverified"
+    except Exception as exc:
+        logger.warning("Confidence tier check failed for %s: %s", cache_key, exc)
+        confidence_tier = "draft" if ((freq_report.verified_ts and ep_check.verified) or (is_barrierless and ep_check.verified)) else "unverified"
+
+    share_url = f"/r/{cache_key}"
+
     result = SimulationResult(
         pipeline_version=cfg.pipeline_version,
         cache_key=cache_key,
@@ -409,6 +496,10 @@ def run_simulation_pipeline(
         e_prod_sep_kcal=e_p_sep_kcal,
         frequency_report=freq_report,
         endpoint_check=ep_check,
+        thermo=thermo_report,
+        refinement=refinement_report,
+        confidence_tier=confidence_tier,  # type: ignore[arg-type]
+        share_url=share_url,
         bonds_v2=bonds_v2,
         bonds=bonds_legacy,
         warnings=warnings,

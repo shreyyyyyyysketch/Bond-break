@@ -16,7 +16,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    pipeline_version: str = "7.0.0-p1"
+    pipeline_version: str = "7.0.0-p2"
 
     # Worker backend
     worker_backend: Literal["modal", "celery", "local"] = "local"
@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     mace_model_path: str = ""
     aimnet2_model_path: str = ""
     xtb_method: str = "GFN2-xTB"
+    single_point_refinement_backend: Literal["auto", "mace_omol", "aimnet2", "disabled"] = "auto"
+    temperature_k: float = 298.15
 
     # Fast Lane Generative TS
     generative_ts_model: Literal["react_ot", "ts_dfm", "disabled"] = "react_ot"

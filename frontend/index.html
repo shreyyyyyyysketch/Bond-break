@@ -46,6 +46,8 @@
             <button class="popover-item" type="button" data-export="gif"><span>Animation</span><span>.gif</span></button>
             <button class="popover-item" type="button" data-export="csv"><span>Energies</span><span>.csv</span></button>
             <button class="popover-item" type="button" data-export="xyz"><span>Trajectory</span><span>.xyz</span></button>
+            <div class="popover-sep"></div>
+            <button class="popover-item" type="button" data-export="share"><span>Share link</span><span>/r/…</span></button>
           </div>
         </div>
 
@@ -291,6 +293,7 @@
             <div class="kpi-label">Barrier (Eₐ)</div>
             <div id="kpiEa" class="kpi-value">—</div>
             <div id="kpiEaSub" class="kpi-unit">kcal/mol</div>
+            <div id="kpiThermoSub" class="kpi-thermo" hidden></div>
           </div>
           <div>
             <div class="kpi-label">Reaction (ΔE)</div>
@@ -342,6 +345,11 @@
           <summary><span class="details-chevron">▸</span> Technical details <span id="noticeCount" class="subtle mono" style="font-size:10px;" hidden></span></summary>
           <div class="details-body">
             <dl class="telemetry-compact">
+              <div class="tel-row"><dt>Method / MAE</dt><dd id="telMethod">—</dd></div>
+              <div class="tel-row"><dt>Confidence</dt><dd id="telConfidence">—</dd></div>
+              <div class="tel-row"><dt>ΔH‡ / TΔS‡</dt><dd id="telThermo">—</dd></div>
+              <div class="tel-row"><dt>Eyring k / t½</dt><dd id="telKinetics">—</dd></div>
+              <div class="tel-row"><dt>ΔG° (298 K)</dt><dd id="telDeltaG">—</dd></div>
               <div class="tel-row"><dt>Classification</dt><dd id="telLabel">—</dd></div>
               <div class="tel-row"><dt>Reaction Mode</dt><dd id="telMode">—</dd></div>
               <div class="tel-row"><dt>Solver Lane</dt><dd id="telLane">—</dd></div>

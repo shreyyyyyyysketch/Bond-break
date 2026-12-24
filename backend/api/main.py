@@ -1,12 +1,14 @@
-"""FastAPI application for BondBreak v6.1.
+"""FastAPI application for BondBreak v7.0 Phase 2.
 
 Endpoints:
-- `GET  /health`                 : health check & active worker/MLIP backend metadata
-- `POST /api/decompose`          : Groq Llama-3.3-70B multi-step mechanism decomposition
-- `POST /api/simulate`           : Gatekeeper (400) -> Canonical Cache (200) -> Async Queue (202)
-- `GET  /api/jobs/{job_id}`      : Polling fallback returning status, queue position, logs & result
-- `GET  /api/jobs/{job_id}/stream`: Resilient SSE stream backed by Redis Streams w/ Last-Event-ID resume
-- `POST /api/chat`               : Groq Q&A endpoint
+- `GET  /health`                    : health check & active worker/MLIP backend metadata
+- `POST /api/decompose`             : Groq Llama-3.3-70B multi-step mechanism decomposition
+- `POST /api/simulate`              : Gatekeeper (400) -> Canonical Cache (200) -> Async Queue (202)
+- `GET  /api/reactions/{cache_key}` : Permanent shareable cached reaction lookup
+- `GET  /r/{cache_key}`             : SPA entry point for permanent shareable reaction links
+- `GET  /api/jobs/{job_id}`         : Polling fallback returning status, queue position, logs & result
+- `GET  /api/jobs/{job_id}/stream`  : Resilient SSE stream backed by Redis Streams w/ Last-Event-ID resume
+- `POST /api/chat`                  : Groq Q&A endpoint
 """
 
 from __future__ import annotations
@@ -291,6 +293,7 @@ def create_app(
             if cached is not None:
                 cached["cache_hit"] = True
                 cached["cache_key"] = cache_key
+                cached["share_url"] = f"/r/{cache_key}"
                 return JSONResponse(status_code=200, content=cached)
 
         # ── Enqueue Async Worker Job (202 Accepted) ───────────────────────────
@@ -333,6 +336,21 @@ def create_app(
             poll_url=f"/api/jobs/{job_id}",
         )
         return JSONResponse(status_code=202, content=accepted.model_dump())
+
+    # ── Permanent Shareable Reaction Lookup ───────────────────────────────────
+
+    @app.get("/api/reactions/{cache_key}")
+    async def get_cached_reaction(cache_key: str, store: JobStore = Depends(get_store)) -> JSONResponse:
+        cached = store.get_cached_result(cache_key)
+        if cached is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error_code": "REACTION_NOT_FOUND", "error": f"Reaction '{cache_key}' not found."},
+            )
+        cached["cache_hit"] = True
+        cached["cache_key"] = cache_key
+        cached["share_url"] = f"/r/{cache_key}"
+        return JSONResponse(status_code=200, content=cached)
 
     # ── Job Polling Fallback ──────────────────────────────────────────────────
 
@@ -458,7 +476,14 @@ def create_app(
             index_file = FRONTEND_DIR / "index.html"
             if index_file.exists():
                 return FileResponse(str(index_file))
-            return {"message": "BondBreak v6.1 API running"}
+            return {"message": "BondBreak v7.0 API running"}
+
+        @app.get("/r/{cache_key}")
+        async def serve_shared_reaction(cache_key: str):
+            index_file = FRONTEND_DIR / "index.html"
+            if index_file.exists():
+                return FileResponse(str(index_file))
+            return {"message": "BondBreak v7.0 API running"}
 
     return app
 
