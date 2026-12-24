@@ -436,22 +436,37 @@ function onSimulationComplete(result) {
 
   const freq = result.frequency_report || {};
   const ep = result.endpoint_check || {};
+  const isBarrierless = Boolean(result.is_barrierless);
+  const label = result.reaction_label || (isBarrierless ? 'Barrierless / Spontaneous (No Saddle Point)' : (freq.verified_ts ? 'Verified TS Saddle Point' : 'Unverified TS Candidate'));
   const imagText = freq.primary_imaginary_cm1 != null ? `ν_imag = ${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹` : 'no imag';
+  const projText = freq.reacting_atom_fraction != null
+    ? ` · rxn-mode ${Math.round(freq.reacting_atom_fraction * 100)}%`
+    : '';
 
-  setStatus(
-    `✓ ${result.frame_count} frames · ${result.symbols.length} atoms · ${result.lane_used} · ${imagText} · barrier ${result.barrier_kcal.toFixed(2)} kcal/mol`,
-    freq.verified_ts ? '' : 'warn'
-  );
+  if (isBarrierless) {
+    setStatus(
+      `✓ ${label} · ${result.frame_count} frames · Ea ≈ ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol`,
+      ''
+    );
+  } else {
+    setStatus(
+      `✓ ${label} · ${result.frame_count} frames · ${result.symbols.length} atoms · ${result.lane_used} · ${imagText} · Ea = ${result.barrier_kcal.toFixed(2)} kcal/mol`,
+      freq.verified_ts && ep.verified ? '' : 'warn'
+    );
+  }
 
   // Telemetry pills
   const strip = document.getElementById('telemetryStrip');
   strip.innerHTML = `
-    <span class="tag ${freq.verified_ts ? 'verified' : 'warn'}">TS Freq: ${imagText} (${freq.imaginary_count || 0} imag)</span>
-    <span class="tag ${ep.verified ? 'verified' : 'warn'}">IRC Endpoints: ${ep.verified ? 'Verified R↔P' : 'Mismatch'}</span>
+    <span class="tag ${isBarrierless ? 'verified' : (freq.verified_ts ? 'verified' : 'warn')}">${escapeHtml(label)}</span>
+    ${isBarrierless
+      ? '<span class="tag verified">No Saddle Point (Spontaneous)</span>'
+      : `<span class="tag ${freq.verified_ts ? 'verified' : 'warn'}">TS Freq: ${imagText} (${freq.imaginary_count || 0} imag)${projText}</span>`}
+    <span class="tag ${ep.verified ? 'verified' : 'warn'}">Endpoints: ${ep.verified ? 'Verified R↔P' : 'Mismatch'}</span>
     <span class="tag">Lane: ${result.lane_used}</span>
     <span class="tag">Solvation: ${result.solvation_mode}</span>
     <span class="tag">AAM: ${result.mapping_method} (${Math.round((result.mapping_confidence || 0) * 100)}%)</span>
-    <span class="tag">Barrier: ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV)</span>
+    <span class="tag">Ea: ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV)</span>
     <span class="tag">ΔE_rxn: ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol</span>
     ${result.cache_hit ? '<span class="tag verified">Cache Hit</span>' : ''}
   `;
@@ -722,12 +737,14 @@ function drawEnergyProfile(result) {
     ctx.stroke();
   }
 
-  // TS marker
-  const tsIdx = Math.min(Math.max(result.ts_frame_index || 0, 0), solv.length - 1);
-  ctx.beginPath();
-  ctx.arc(ex(tsIdx), ey(solv[tsIdx]), 5, 0, Math.PI * 2);
-  ctx.fillStyle = '#ff4d6d';
-  ctx.fill();
+  // TS marker (only draw saddle-point marker when NOT barrierless!)
+  if (!result.is_barrierless) {
+    const tsIdx = Math.min(Math.max(result.ts_frame_index || 0, 0), solv.length - 1);
+    ctx.beginPath();
+    ctx.arc(ex(tsIdx), ey(solv[tsIdx]), 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff4d6d';
+    ctx.fill();
+  }
 
   ctx.fillStyle = '#78809a';
   ctx.font = '10px "Space Mono", monospace';
@@ -737,8 +754,9 @@ function drawEnergyProfile(result) {
   ctx.textAlign = 'left';
   ctx.fillText('kcal/mol', 4, pad.top - 8);
 
+  const labelSuffix = result.is_barrierless ? ' · Barrierless (No TS)' : '';
   document.getElementById('barrierSummary').textContent =
-    `Ea = ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV) · ΔE = ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol`;
+    `Ea = ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV) · ΔE = ${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(2)} kcal/mol${labelSuffix}`;
 
   canvas.onclick = (evt) => {
     const rect = canvas.getBoundingClientRect();

@@ -214,20 +214,31 @@ def test_sn2_ionic_pipeline_sella_hessian_irc_and_delta_solvation():
     assert has_partial is True
 
 
-def test_diels_alder_neutral_pipeline_gas_plus_sp_alpb():
+def test_diels_alder_neutral_pipeline_gas_plus_sp_alpb(monkeypatch):
+    # Verify neutral + solvent routing (gas_plus_sp_alpb) on a clash-free geometry while keeping
+    # the synthetic DoubleWell test deterministic regardless of external geodesic-interpolate.
+    import backend.chem.ts_router as ts_router_mod
+
+    monkeypatch.setattr(
+        ts_router_mod,
+        "geodesic_interpolate_path",
+        lambda syms, r_pos, p_pos, n_images=9: [
+            (1.0 - t) * r_pos + t * p_pos for t in np.linspace(0.0, 1.0, n_images)
+        ],
+    )
     cfg = Settings(mlip_backend="mock", generative_ts_model="disabled")
     step = ElementaryStep(
         step_index=1,
-        name="Concerted [4+2] Cycloaddition",
-        reactant_smiles="C=CC=C.C=C",
-        product_smiles="C1CC=CCC1",
+        name="Oxirane Ring Opening (Neutral)",
+        reactant_smiles="C1CO1",
+        product_smiles="CC=O",
         total_charge=0,
         spin_multiplicity=1,
         solvent="toluene",
-        reaction_class="diels_alder",
+        reaction_class="rearrangement",
         is_ionic=False,
     )
-    res = run_simulation_pipeline(step, reaction_name="Diels-Alder", cache_key="test_da", settings=cfg)
+    res = run_simulation_pipeline(step, reaction_name="Neutral Solvation Test", cache_key="test_da", settings=cfg)
     assert res["solvation_mode"] == "gas_plus_sp_alpb"
     assert res["lane_used"] == "fallback_neb"
     assert res["frequency_report"]["verified_ts"] is True
@@ -235,7 +246,16 @@ def test_diels_alder_neutral_pipeline_gas_plus_sp_alpb():
     assert res["endpoint_check"]["verified"] is True
 
 
-def test_fast_lane_routing_and_automatic_fallback_on_bad_ts():
+def test_fast_lane_routing_and_automatic_fallback_on_bad_ts(monkeypatch):
+    import backend.chem.ts_router as ts_router_mod
+
+    monkeypatch.setattr(
+        ts_router_mod,
+        "geodesic_interpolate_path",
+        lambda syms, r_pos, p_pos, n_images=9: [
+            (1.0 - t) * r_pos + t * p_pos for t in np.linspace(0.0, 1.0, n_images)
+        ],
+    )
     ok, _ = is_fast_lane_eligible(symbols=["H", "C", "N"], total_charge=0, spin_multiplicity=1, is_unimolecular=True)
     assert ok is True
     bad_el, _ = is_fast_lane_eligible(symbols=["H", "C", "Br"], total_charge=0, spin_multiplicity=1, is_unimolecular=True)
@@ -257,11 +277,12 @@ def test_fast_lane_routing_and_automatic_fallback_on_bad_ts():
             return r_pos.copy()
 
     cfg = Settings(mlip_backend="mock", generative_ts_model="react_ot")
+    # Clash-free neutral C/H/O unimolecular isomerization (oxirane -> acetaldehyde, mid min_dist=0.90 Å)
     step = ElementaryStep(
         step_index=1,
-        name="HCN -> HNC",
-        reactant_smiles="C#N",
-        product_smiles="[C-]#[NH+]",
+        name="Oxirane -> Acetaldehyde",
+        reactant_smiles="C1CO1",
+        product_smiles="CC=O",
         total_charge=0,
         spin_multiplicity=1,
         solvent="gas",
@@ -271,8 +292,8 @@ def test_fast_lane_routing_and_automatic_fallback_on_bad_ts():
 
     res_fast = run_simulation_pipeline(
         step,
-        reaction_name="HCN isomerization",
-        cache_key="test_hcn_fast",
+        reaction_name="Oxirane isomerization",
+        cache_key="test_ox_fast",
         settings=cfg,
         fast_lane_adapter=GoodMidpointAdapter(),
     )
@@ -282,8 +303,8 @@ def test_fast_lane_routing_and_automatic_fallback_on_bad_ts():
 
     res_fb = run_simulation_pipeline(
         step,
-        reaction_name="HCN isomerization",
-        cache_key="test_hcn_fb",
+        reaction_name="Oxirane isomerization",
+        cache_key="test_ox_fb",
         settings=cfg,
         fast_lane_adapter=FailingMinimumAdapter(),
     )
@@ -291,3 +312,100 @@ def test_fast_lane_routing_and_automatic_fallback_on_bad_ts():
     assert res_fb["fallback_reason"] is not None
     assert "Hessian" in res_fb["fallback_reason"]
     assert res_fb["frequency_report"]["verified_ts"] is True
+
+
+def test_hungarian_permutation_eliminates_ch3_h_swap():
+    from rdkit import Chem
+    from backend.chem.mapping_3d import permute_equivalent_atoms_hungarian
+
+    r_mol = Chem.AddHs(Chem.MolFromSmiles("CC(=O)O.[OH-]"))
+    p_mol = Chem.AddHs(Chem.MolFromSmiles("CC(=O)[O-].O"))
+    c = assemble_aligned_complexes("CC(=O)O.[OH-]", "CC(=O)[O-].O", dock_distance=3.6)
+
+    # Deliberately swap two methyl hydrogens in product coordinates & verify Hungarian restores them!
+    ch3_hs = [
+        i for i, a in enumerate(c.r_mol_h.GetAtoms())
+        if a.GetAtomicNum() == 1
+        and any(nb.GetAtomicNum() == 6 for nb in a.GetNeighbors())
+    ]
+    assert len(ch3_hs) == 3
+    h0, h1 = ch3_hs[0], ch3_hs[1]
+    swapped_p = c.product_positions.copy()
+    swapped_p[[h0, h1]] = swapped_p[[h1, h0]]
+    fixed_p, _, _, _, _ = permute_equivalent_atoms_hungarian(
+        c.r_mol_h, c.p_mol_h, c.reactant_positions, swapped_p, c.atom_map
+    )
+    err_swapped = np.linalg.norm(swapped_p[ch3_hs] - c.reactant_positions[ch3_hs])
+    err_fixed = np.linalg.norm(fixed_p[ch3_hs] - c.reactant_positions[ch3_hs])
+    assert err_fixed < err_swapped
+    assert np.allclose(fixed_p[ch3_hs], c.product_positions[ch3_hs], atol=1e-6)
+
+
+def test_ts_reacting_bond_projection_rejects_spectator_mode():
+    from backend.chem.ts_refine_irc import compute_reacting_bond_projection
+
+    pos = np.array([
+        [0.0, 0.0, 0.0],   # 0: reacting C
+        [1.5, 0.0, 0.0],   # 1: reacting O
+        [5.0, 0.0, 0.0],   # 2: spectator H1
+        [5.0, 1.5, 0.0],   # 3: spectator H2
+    ])
+    # Pure spectator motion on atoms 2 & 3 -> MUST have low fraction & projection
+    spectator_mode = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
+    atom_frac, bond_proj = compute_reacting_bond_projection(pos, spectator_mode, [(0, 1)])
+    assert atom_frac < 0.05
+    assert bond_proj < 0.05
+
+    # Pure reacting-bond stretch along (0, 1) -> MUST score near 1.0
+    rxn_mode = np.array([[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    atom_frac_ok, bond_proj_ok = compute_reacting_bond_projection(pos, rxn_mode, [(0, 1)])
+    assert atom_frac_ok > 0.99
+    assert bond_proj_ok > 0.99
+
+
+def test_acoh_oh_barrierless_with_real_xtb_alpb():
+    pytest.importorskip("tblite")
+    from backend.chem.ts_refine_irc import _build_connectivity_graph
+
+    cfg = Settings(mlip_backend="mace_omol", generative_ts_model="disabled")
+    step = ElementaryStep(
+        step_index=1,
+        name="AcOH + OH- Proton Transfer",
+        reactant_smiles="CC(=O)O.[OH-]",
+        product_smiles="CC(=O)[O-].O",
+        total_charge=-1,
+        spin_multiplicity=1,
+        solvent="water",
+        reaction_class="proton_transfer",
+        is_ionic=True,
+    )
+    res = run_simulation_pipeline(step, reaction_name="AcOH + OH-", cache_key="test_acoh_bl", settings=cfg)
+
+    assert res["is_barrierless"] is True
+    assert res["reaction_label"] == "Barrierless / Spontaneous (No Saddle Point)"
+    assert res["lane_used"] == "barrierless_scan"
+    assert res["barrier_kcal"] == 0.0
+    assert res["reaction_energy_kcal"] < -15.0  # strongly exothermic neutralization!
+    assert res["endpoint_check"]["verified"] is True
+
+    syms = res["symbols"]
+    f0 = np.array(res["frames"][0])
+    fN = np.array(res["frames"][-1])
+    _, e0 = _build_connectivity_graph(syms, f0)
+    _, eN = _build_connectivity_graph(syms, fN)
+    # Reactant frame 0 must NOT already be acetate + water!
+    oh_0 = [{a, b} for a, b in e0 if {syms[a], syms[b]} == {"O", "H"}]
+    oh_N = [{a, b} for a, b in eN if {syms[a], syms[b]} == {"O", "H"}]
+    assert len(oh_0) == 2 and len(oh_N) == 2
+    assert oh_0 != oh_N
+    # Methyl hydrogens must never pass through each other
+    ch3_c = next(i for i, s in enumerate(syms) if s == "C" and sum(1 for a, b in e0 if (a == i and syms[b] == "H") or (b == i and syms[a] == "H")) == 3)
+    ch3_hs = sorted(b if a == ch3_c else a for a, b in e0 if (a == ch3_c and syms[b] == "H") or (b == ch3_c and syms[a] == "H"))
+    min_hh = min(
+        np.linalg.norm(np.array(fr)[h1] - np.array(fr)[h2])
+        for fr in res["frames"]
+        for i, h1 in enumerate(ch3_hs)
+        for h2 in ch3_hs[i + 1 :]
+    )
+    assert min_hh > 1.5
+

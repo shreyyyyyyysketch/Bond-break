@@ -304,6 +304,7 @@ def find_and_verify_ts(
     charge: int,
     spin_multiplicity: int,
     is_unimolecular: bool,
+    reacting_bonds: list[tuple[int, int]] | None = None,
     reactant_smiles: str = "",
     product_smiles: str = "",
     fast_lane_adapter: GenerativeTSAdapter | None = None,
@@ -338,13 +339,14 @@ def find_and_verify_ts(
             ts_guess = Atoms(symbols=symbols, positions=ts_coords)
             emit("sella_refine", 52, "Refining Fast Lane TS guess with Sella (order=1)...")
             refined = refine_ts_with_sella(ts_guess, calc, charge=charge, spin_multiplicity=spin_multiplicity)
-            emit("hessian_check", 60, "Computing Hessian to verify exactly 1 imaginary frequency...")
+            emit("hessian_check", 60, "Computing Hessian to verify exactly 1 imaginary frequency on reacting bonds...")
             freq_report, imag_mode = verify_ts_frequencies(
                 refined,
                 calc,
                 charge=charge,
                 spin_multiplicity=spin_multiplicity,
                 min_imag_cm1=cfg.ts_min_imag_freq_cm1,
+                reacting_bonds=reacting_bonds,
             )
             if freq_report.verified_ts and imag_mode is not None:
                 return TSRouterOutcome(
@@ -381,13 +383,14 @@ def find_and_verify_ts(
     emit("sella_refine", 66, "Refining CI-NEB peak with Sella saddle-point optimizer (order=1)...")
     refined = refine_ts_with_sella(ts_guess, calc, charge=charge, spin_multiplicity=spin_multiplicity)
 
-    emit("hessian_check", 74, "Computing Hessian to verify exactly 1 imaginary frequency...")
+    emit("hessian_check", 74, "Computing Hessian to verify exactly 1 imaginary frequency on reacting bonds...")
     freq_report, imag_mode = verify_ts_frequencies(
         refined,
         calc,
         charge=charge,
         spin_multiplicity=spin_multiplicity,
         min_imag_cm1=cfg.ts_min_imag_freq_cm1,
+        reacting_bonds=reacting_bonds,
     )
 
     return TSRouterOutcome(

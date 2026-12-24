@@ -106,6 +106,9 @@ class FrequencyReport(BaseModel):
     primary_imaginary_cm1: float | None = None
     min_real_frequency_cm1: float | None = None
     all_frequencies_cm1: list[float] = Field(default_factory=list)
+    reacting_atom_fraction: float | None = None
+    reacting_bond_projection: float | None = None
+    spectator_mode_rejected: bool = False
     reason: str = ""
 
 
@@ -122,7 +125,7 @@ class EndpointCheck(BaseModel):
 class SimulationResult(BaseModel):
     """Complete BondBreak v6.1 simulation output payload."""
 
-    pipeline_version: str = "6.1.0"
+    pipeline_version: str = "6.1.1"
     cache_key: str
     cache_hit: bool = False
     reaction_name: str
@@ -130,12 +133,14 @@ class SimulationResult(BaseModel):
     step_index: int = 1
     reaction_class: str = "other"
     is_ionic: bool = False
+    is_barrierless: bool = False
+    reaction_label: str = "Verified TS Saddle Point"
     solvent: str = "gas"
     total_charge: int = 0
     spin_multiplicity: int = 1
     canonical_reactant_smiles: str
     canonical_product_smiles: str
-    lane_used: Literal["fast_lane", "fallback_neb", "fallback_gsm"] = "fallback_neb"
+    lane_used: Literal["fast_lane", "fallback_neb", "fallback_gsm", "barrierless_scan"] = "fallback_neb"
     fast_lane_model: str | None = None
     fallback_reason: str | None = None
     solvation_mode: Literal["gas_only", "gas_plus_sp_alpb", "delta_solvation", "alpb_xtb_fallback"] = "gas_only"
@@ -156,6 +161,8 @@ class SimulationResult(BaseModel):
     barrier_ev: float = 0.0
     barrier_kcal: float = 0.0
     reaction_energy_kcal: float = 0.0
+    e_react_sep_kcal: float | None = None
+    e_prod_sep_kcal: float | None = None
     frequency_report: FrequencyReport
     endpoint_check: EndpointCheck
     bonds_v2: list[list[BondRecord]] = Field(default_factory=list)

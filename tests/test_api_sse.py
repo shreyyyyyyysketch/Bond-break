@@ -46,7 +46,7 @@ def test_health_endpoint():
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["version"] == "6.1.0"
+    assert body["version"] == "6.1.1"
     assert body["worker_backend"] == "local"
 
 

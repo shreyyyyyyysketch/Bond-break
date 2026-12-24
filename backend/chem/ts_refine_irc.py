@@ -194,6 +194,64 @@ def _tr_projection_basis(pos: np.ndarray, masses: np.ndarray) -> np.ndarray:
     return np.column_stack(ortho) if ortho else np.zeros((3 * n, 0))
 
 
+def compute_reacting_bond_projection(
+    positions: np.ndarray,
+    mode_cart: np.ndarray,
+    reacting_bonds: list[tuple[int, int]],
+    masses: np.ndarray | None = None,
+) -> tuple[float, float]:
+    """Compute (reacting_atom_fraction, max_bond_stretch_projection) of a normal mode.
+
+    - `reacting_atom_fraction`: fraction of mass-weighted kinetic energy (when `masses` given)
+      or squared Cartesian displacement localized on atoms participating in forming/breaking bonds
+      (avoids amplifying light spectator H atoms by sqrt(m_heavy/m_H) in SN2 reactions like C-Br!).
+    - `max_bond_stretch_projection`: maximum normalized |((v_j - v_i) · u_ij)| / ||v_j - v_i||
+      along the actual forming/breaking bond vectors.
+    """
+    if not reacting_bonds:
+        return 1.0, 1.0
+
+    if masses is not None:
+        atom_ke = np.sum(mode_cart * mode_cart, axis=1) * np.asarray(masses, dtype=float)
+    else:
+        atom_ke = np.sum(mode_cart * mode_cart, axis=1)
+    total_ke = float(np.sum(atom_ke))
+    if total_ke < 1e-16:
+        return 0.0, 0.0
+
+    rxn_atoms = {idx for pair in reacting_bonds for idx in pair if 0 <= idx < len(positions)}
+    rxn_ke = float(sum(atom_ke[a] for a in rxn_atoms))
+    atom_fraction = rxn_ke / total_ke
+
+    max_proj = 0.0
+    for i, j in reacting_bonds:
+        bond_vec = positions[j] - positions[i]
+        b_len = float(np.linalg.norm(bond_vec))
+        if b_len < 1e-8:
+            continue
+        u_ij = bond_vec / b_len
+        dv = mode_cart[j] - mode_cart[i]
+        dv_len = float(np.linalg.norm(dv))
+        if dv_len < 1e-10:
+            continue
+        proj = abs(float(np.dot(dv, u_ij))) / dv_len
+        if proj > max_proj:
+            max_proj = proj
+
+    return round(atom_fraction, 4), round(max_proj, 4)
+
+
+def min_interatomic_distance(positions: np.ndarray) -> float:
+    """Return smallest pairwise interatomic distance in Angstroms."""
+    n = len(positions)
+    if n < 2:
+        return 99.9
+    diffs = positions[:, None, :] - positions[None, :, :]
+    dists = np.linalg.norm(diffs, axis=-1)
+    np.fill_diagonal(dists, 99.9)
+    return float(np.min(dists))
+
+
 def verify_ts_frequencies(
     ts_atoms: Atoms,
     calc: Calculator,
@@ -202,8 +260,17 @@ def verify_ts_frequencies(
     spin_multiplicity: int,
     min_imag_cm1: float = 50.0,
     hessian_delta: float = 0.01,
+    reacting_bonds: list[tuple[int, int]] | None = None,
+    min_reacting_atom_fraction: float = 0.30,
+    min_reacting_bond_projection: float = 0.25,
+    min_clash_distance_ang: float = 0.65,
 ) -> tuple[FrequencyReport, np.ndarray | None]:
-    """Compute mass-weighted projected Hessian frequencies and verify EXACTLY 1 imaginary mode (|ν| > min_imag_cm1)."""
+    """Compute mass-weighted projected Hessian frequencies and verify:
+    1. EXACTLY 1 imaginary mode (|ν| > min_imag_cm1).
+    2. No unphysical interatomic clash (min pairwise distance >= 0.65 Å).
+    3. If `reacting_bonds` is supplied, the imaginary mode has significant projection onto
+       the actual forming/breaking bonds (not spectator groups like -CH3 rotations).
+    """
     hess = compute_hessian_fd(ts_atoms, calc, charge=charge, spin_multiplicity=spin_multiplicity, delta=hessian_delta)
     masses = np.asarray(ts_atoms.get_masses(), dtype=float)
     # Guard against missing masses
@@ -259,9 +326,36 @@ def verify_ts_frequencies(
     primary_imag = round(sig_imag[0][0], 2) if sig_imag else (round(all_imag[0], 2) if all_imag else None)
     min_real = round(min(real_freqs), 2) if real_freqs else None
 
-    if len(sig_imag) == 1:
-        verified = True
-        reason = f"Verified true index-1 saddle point (ν_imag = {primary_imag:.1f} cm^-1)."
+    atom_frac: float | None = None
+    bond_proj: float | None = None
+    spectator_rejected = False
+
+    if len(sig_imag) == 1 and imag_mode_cart is not None:
+        d_min = min_interatomic_distance(ts_atoms.get_positions())
+        if d_min < min_clash_distance_ang:
+            verified = False
+            spectator_rejected = True
+            reason = f"Rejected unphysical TS geometry with atom clash (min distance = {d_min:.2f} Å < {min_clash_distance_ang:.2f} Å)."
+        elif reacting_bonds:
+            atom_frac, bond_proj = compute_reacting_bond_projection(
+                ts_atoms.get_positions(), imag_mode_cart, reacting_bonds, masses=masses
+            )
+            if atom_frac < min_reacting_atom_fraction or bond_proj < min_reacting_bond_projection:
+                verified = False
+                spectator_rejected = True
+                reason = (
+                    f"Imaginary mode ({primary_imag:.1f} cm^-1) is localized on spectator atoms "
+                    f"(reacting_atom_fraction={atom_frac:.2f}, bond_projection={bond_proj:.2f}); rejected."
+                )
+            else:
+                verified = True
+                reason = (
+                    f"Verified true index-1 saddle point (ν_imag = {primary_imag:.1f} cm^-1, "
+                    f"reacting_atom_frac={atom_frac:.2f}, bond_proj={bond_proj:.2f})."
+                )
+        else:
+            verified = True
+            reason = f"Verified true index-1 saddle point (ν_imag = {primary_imag:.1f} cm^-1)."
     elif len(sig_imag) == 0:
         verified = False
         if all_imag:
@@ -270,6 +364,10 @@ def verify_ts_frequencies(
             reason = "No imaginary frequency found (likely converged to a minimum, not a TS)."
     else:
         verified = False
+        if reacting_bonds and imag_mode_cart is not None:
+            atom_frac, bond_proj = compute_reacting_bond_projection(
+                ts_atoms.get_positions(), imag_mode_cart, reacting_bonds, masses=masses
+            )
         reason = f"Found {len(sig_imag)} imaginary frequencies ({[round(f, 1) for f, _ in sig_imag]}); expected exactly 1."
 
     report = FrequencyReport(
@@ -279,6 +377,9 @@ def verify_ts_frequencies(
         primary_imaginary_cm1=primary_imag,
         min_real_frequency_cm1=min_real,
         all_frequencies_cm1=freqs_cm1,
+        reacting_atom_fraction=atom_frac,
+        reacting_bond_projection=bond_proj,
+        spectator_mode_rejected=spectator_rejected,
         reason=reason,
     )
     return report, imag_mode_cart
@@ -499,3 +600,266 @@ def run_bidirectional_irc(
     ts_frame_index = len(bwd_pos)
 
     return frames, energies, arc_length, ts_frame_index, ep_check
+
+
+# ── Fragment-First Optimization & Barrierless Collapse Detection ─────────────
+
+
+class RestrainedBondCalculator(Calculator):
+    """Wraps an ASE calculator with gentle harmonic bond restraints 0.5*k*(d - d0)^2.
+
+    Prevents spontaneous barrierless proton transfers from collapsing the reactant complex
+    into the product during pre-optimization.
+    """
+
+    implemented_properties = ["energy", "forces", "free_energy"]
+
+    def __init__(
+        self,
+        base_calc: Calculator,
+        restraints: list[tuple[int, int, float]],
+        k_spring: float = 8.0,
+        **kwargs: Any,
+    ):
+        super().__init__(**kwargs)
+        self.base_calc = base_calc
+        self.restraints = restraints
+        self.k_spring = float(k_spring)
+
+    def calculate(
+        self,
+        atoms: Atoms | None = None,
+        properties: list[str] | None = None,
+        system_changes: list[str] | None = None,
+    ) -> None:
+        from ase.calculators.calculator import all_changes
+
+        super().calculate(atoms, properties or ["energy", "forces"], system_changes or all_changes)
+        work = self.atoms.copy()
+        work.calc = self.base_calc
+        energy = float(work.get_potential_energy())
+        forces = np.asarray(work.get_forces(), dtype=float).copy()
+
+        pos = self.atoms.get_positions()
+        for i, j, d0 in self.restraints:
+            vec = pos[j] - pos[i]
+            d = float(np.linalg.norm(vec))
+            if d < 1e-8:
+                continue
+            diff = d - d0
+            energy += 0.5 * self.k_spring * diff * diff
+            grad_mag = self.k_spring * diff
+            u = vec / d
+            forces[i] += grad_mag * u
+            forces[j] -= grad_mag * u
+
+        self.results["energy"] = float(energy)
+        self.results["free_energy"] = float(energy)
+        self.results["forces"] = forces
+
+
+def optimize_separated_fragments(
+    mol_h: Chem.Mol,
+    coords: np.ndarray,
+    calc_builder: Any,
+    *,
+    spin_multiplicity: int = 1,
+    fmax: float = 0.05,
+    steps: int = 60,
+) -> tuple[np.ndarray, float, list[int]]:
+    """Optimize every disconnected molecular fragment individually at its own formal charge.
+
+    Returns `(updated_coords, total_separated_energy_ev, fragment_charges)`.
+    """
+    from ase.optimize import BFGS
+
+    frag_tuples = Chem.GetMolFrags(mol_h)
+    frag_mols = Chem.GetMolFrags(mol_h, asMols=True, sanitizeFrags=False)
+    new_coords = coords.copy()
+    total_e = 0.0
+    frag_charges: list[int] = []
+
+    for atom_idxs, f_mol in zip(frag_tuples, frag_mols):
+        idx_list = list(atom_idxs)
+        q_frag = int(sum(a.GetFormalCharge() for a in f_mol.GetAtoms()))
+        frag_charges.append(q_frag)
+        # Closed-shell fragments get mult=1 when overall system is singlet
+        m_frag = 1 if (spin_multiplicity == 1 and len(frag_tuples) > 1) else spin_multiplicity
+        syms = [mol_h.GetAtomWithIdx(i).GetSymbol() for i in idx_list]
+        sub_pos = coords[idx_list].copy()
+        centroid = sub_pos.mean(axis=0)
+        at = Atoms(symbols=syms, positions=sub_pos - centroid)
+        at.info["charge"] = q_frag
+        at.info["spin"] = m_frag
+
+        calc = calc_builder(q_frag, m_frag)
+        at.calc = calc
+        if len(at) >= 2:
+            try:
+                opt = BFGS(at, logfile=None)
+                opt.run(fmax=fmax, steps=steps)
+            except Exception as exc:
+                logger.warning("Fragment optimization stopped early (%s); keeping latest geometry.", exc)
+        total_e += float(at.get_potential_energy())
+        # Preserve original docked centroid so complex separation stays intact
+        new_coords[idx_list] = at.get_positions() - at.get_positions().mean(axis=0) + centroid
+
+    return new_coords, total_e, frag_charges
+
+
+def preoptimize_restrained_complex(
+    symbols: list[str],
+    positions: np.ndarray,
+    calc: Calculator,
+    reacting_bonds: list[tuple[int, int]],
+    *,
+    charge: int,
+    spin_multiplicity: int,
+    fmax: float = 0.06,
+    steps: int = 35,
+    k_spring: float = 8.0,
+) -> np.ndarray:
+    """Relax a docked complex with gentle harmonic restraints on breaking/forming bonds."""
+    from ase.optimize import BFGS
+
+    if not reacting_bonds:
+        return positions.copy()
+
+    restraints = [
+        (i, j, float(np.linalg.norm(positions[j] - positions[i])))
+        for i, j in reacting_bonds
+    ]
+    r_calc = RestrainedBondCalculator(calc, restraints=restraints, k_spring=k_spring)
+    work = Atoms(symbols=symbols, positions=positions.copy())
+    work.info["charge"] = int(charge)
+    work.info["spin"] = int(spin_multiplicity)
+    work.calc = r_calc
+    try:
+        opt = BFGS(work, logfile=None)
+        opt.run(fmax=fmax, steps=steps)
+    except Exception as exc:
+        logger.warning("Restrained complex pre-optimization stopped early: %s", exc)
+    return work.get_positions().copy()
+
+
+def check_reactant_collapse(
+    symbols: list[str],
+    reactant_pos: np.ndarray,
+    calc: Calculator,
+    *,
+    charge: int,
+    spin_multiplicity: int,
+    r_mol_h: Chem.Mol,
+    p_mol_h: Chem.Mol,
+    forming_bonds: list[tuple[int, int]] | None = None,
+    probe_steps: int = 80,
+    fmax: float = 0.06,
+) -> tuple[bool, np.ndarray, str]:
+    """Check whether unrestrained relaxation of the reactant complex collapses into the product.
+
+    Probes from both the restrained reactant geometry and (when a single intermolecular
+    bond is forming and separated > 2.3 Å) an approaching H-bond contact probe (~2.0 Å)
+    so spontaneous barrierless proton transfers (e.g. CH3COOH + OH- -> CH3COO- + H2O)
+    are detected reliably without misclassifying activated reactions like SN2.
+    """
+    from ase.optimize import BFGS
+
+    _, r_edges = _mol_connectivity_graph(r_mol_h)
+    _, p_edges = _mol_connectivity_graph(p_mol_h)
+
+    def _run_probe(start_pos: np.ndarray) -> tuple[bool, np.ndarray, int, int]:
+        work = _attach_calc(Atoms(symbols=symbols, positions=start_pos.copy()), calc, charge, spin_multiplicity)
+        try:
+            opt = BFGS(work, logfile=None)
+            opt.run(fmax=fmax, steps=probe_steps)
+        except Exception as exc:
+            logger.warning("Collapse probe stopped early (%s); inspecting final geometry.", exc)
+        fp = work.get_positions().copy()
+        _, pe = _build_connectivity_graph(symbols, fp)
+        diff_p = len(pe ^ p_edges)
+        diff_r = len(pe ^ r_edges)
+        collapsed = _edge_similarity_match(pe, p_edges) or (diff_p < diff_r and diff_p <= 1)
+        return collapsed, fp, diff_r, diff_p
+
+    # Probe 1: direct unrestrained release from the restrained reactant complex
+    collapsed, final_pos, diff_r, diff_p = _run_probe(reactant_pos)
+    if collapsed:
+        return True, final_pos, "Unrestrained reactant complex spontaneously collapsed to product connectivity (barrierless reaction)."
+
+    # Probe 2: if a forming bond involves a light atom (H-transfer / proton transfer)
+    # and the fragments are still separated beyond H-bond capture distance, probe from 2.0 Å
+    # (never moves heavy-atom SN2 attack centers into a fake forced collision!).
+    if forming_bonds:
+        h_forming = [
+            (i, j) for i, j in forming_bonds
+            if symbols[i] == "H" or symbols[j] == "H"
+        ]
+        if h_forming:
+            i, j = h_forming[0]
+            # Move the fragment containing the non-H acceptor closer along the bond vector
+            frag_tuples = Chem.GetMolFrags(r_mol_h)
+            frag_of = {}
+            for fi, tup in enumerate(frag_tuples):
+                for idx in tup:
+                    frag_of[idx] = fi
+            if frag_of.get(i) != frag_of.get(j):
+                h_idx, acc_idx = (i, j) if symbols[i] == "H" else (j, i)
+                vec = reactant_pos[acc_idx] - reactant_pos[h_idx]
+                dist = float(np.linalg.norm(vec))
+                if dist > 2.2:
+                    shift_dist = dist - 1.95
+                    unit = vec / dist
+                    probe_pos = reactant_pos.copy()
+                    for atom_idx in frag_tuples[frag_of[acc_idx]]:
+                        probe_pos[atom_idx] -= unit * shift_dist
+                    c2, fp2, dr2, dp2 = _run_probe(probe_pos)
+                    if c2:
+                        return True, fp2, (
+                            "Reactant complex collapsed barrierlessly into product upon H-bond approach "
+                            f"(from {dist:.2f} Å -> 1.95 Å; diff_p={dp2}, diff_r={dr2})."
+                        )
+
+    return False, final_pos, f"Reactant complex retained non-product geometry (diff_r={diff_r}, diff_p={diff_p})."
+
+
+def run_barrierless_scan(
+    symbols: list[str],
+    r_pos: np.ndarray,
+    p_pos: np.ndarray,
+    calc: Calculator,
+    *,
+    charge: int,
+    spin_multiplicity: int,
+    n_frames: int = 25,
+) -> tuple[list[np.ndarray], list[float], list[float], int]:
+    """Generate a smooth, physically ordered barrierless approach + transfer trajectory.
+
+    Evaluates true energies at every frame along the Hungarian-aligned path from separated
+    reactants (`r_pos`) to relaxed products (`p_pos`) without running a bogus saddle-point search.
+    """
+    frames: list[np.ndarray] = []
+    energies: list[float] = []
+    arcs: list[float] = []
+
+    work = _attach_calc(Atoms(symbols=symbols, positions=r_pos.copy()), calc, charge, spin_multiplicity)
+    masses = np.asarray(work.get_masses(), dtype=float)
+    sqrt_m = np.sqrt(masses)[:, None]
+
+    cum_arc = 0.0
+    prev_pos = r_pos.copy()
+    for k in range(n_frames):
+        # Smooth cosine easing makes frame pacing natural at start/end
+        t = k / max(n_frames - 1, 1)
+        pos = (1.0 - t) * r_pos + t * p_pos
+        work.set_positions(pos)
+        e = float(work.get_potential_energy())
+        if k > 0:
+            cum_arc += float(np.linalg.norm((pos - prev_pos) * sqrt_m))
+        prev_pos = pos.copy()
+        frames.append(pos.copy())
+        energies.append(e)
+        arcs.append(cum_arc)
+
+    ts_idx = int(np.argmax(energies))
+    return frames, energies, arcs, ts_idx
+

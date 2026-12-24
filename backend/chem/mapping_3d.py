@@ -671,15 +671,145 @@ def kabsch_align(mobile: np.ndarray, reference: np.ndarray, weights: np.ndarray 
     return aligned
 
 
+def _apply_product_permutation(
+    p_coords: np.ndarray,
+    p_reordered: Chem.Mol,
+    r_to_p: list[int],
+    perm: list[int],
+    r_mol_h: Chem.Mol,
+) -> tuple[np.ndarray, Chem.Mol, list[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """Apply product-index permutation `perm[new_i] = old_i` consistently to coordinates, mol, and bond lists."""
+    new_coords = p_coords[perm].copy()
+    new_p_mol = Chem.RenumberAtoms(p_reordered, perm)
+    new_r_to_p = [r_to_p[old_i] for old_i in perm]
+
+    r_bonds = _bond_set(r_mol_h)
+    p_bonds = _bond_set(new_p_mol)
+    breaking = sorted(r_bonds - p_bonds)
+    forming = sorted(p_bonds - r_bonds)
+    return new_coords, new_p_mol, new_r_to_p, forming, breaking
+
+
+def _heavy_equivalence_groups(r_mol_h: Chem.Mol, p_reordered: Chem.Mol) -> list[list[int]]:
+    """Find chemically equivalent heavy-atom groups (e.g., carboxylate oxygens in C(=O)[O-])."""
+    n = r_mol_h.GetNumAtoms()
+    # Two heavy atoms i, j belong to the same group iff they have identical element,
+    # identical single heavy-atom neighbor on BOTH R and P (terminal groups like =O / -O-),
+    # identical attached-H count in R and P, and identical bond-order sum.
+    sigs: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+    for i in range(n):
+        ra = r_mol_h.GetAtomWithIdx(i)
+        pa = p_reordered.GetAtomWithIdx(i)
+        if ra.GetAtomicNum() <= 1:
+            continue
+        r_heavy_nbs = sorted(nb.GetIdx() for nb in ra.GetNeighbors() if nb.GetAtomicNum() > 1)
+        p_heavy_nbs = sorted(nb.GetIdx() for nb in pa.GetNeighbors() if nb.GetAtomicNum() > 1)
+        if len(r_heavy_nbs) != 1 or r_heavy_nbs != p_heavy_nbs:
+            continue
+        r_hs = sum(1 for nb in ra.GetNeighbors() if nb.GetAtomicNum() == 1)
+        p_hs = sum(1 for nb in pa.GetNeighbors() if nb.GetAtomicNum() == 1)
+        if r_hs != 0 or p_hs != 0:
+            # Skip -OH / -NH2 here (handled separately if H's stay attached)
+            continue
+        sig = (ra.GetAtomicNum(), tuple(r_heavy_nbs), r_hs, p_hs)
+        sigs[sig].append(i)
+    return [grp for grp in sigs.values() if len(grp) > 1]
+
+
+def _hydrogen_equivalence_groups(r_mol_h: Chem.Mol, p_reordered: Chem.Mol) -> list[list[int]]:
+    """Find equivalent hydrogen groups bonded to the same heavy atom (e.g. -CH3, -CH2-, -NH2, H2O)."""
+    n = r_mol_h.GetNumAtoms()
+    sigs: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for i in range(n):
+        ra = r_mol_h.GetAtomWithIdx(i)
+        pa = p_reordered.GetAtomWithIdx(i)
+        if ra.GetAtomicNum() != 1:
+            continue
+        r_nbs = [nb.GetIdx() for nb in ra.GetNeighbors()]
+        p_nbs = [nb.GetIdx() for nb in pa.GetNeighbors()]
+        if len(r_nbs) == 1 and len(p_nbs) == 1 and r_nbs[0] == p_nbs[0]:
+            sigs[(r_nbs[0], p_nbs[0])].append(i)
+    return [grp for grp in sigs.values() if len(grp) > 1]
+
+
+def permute_equivalent_atoms_hungarian(
+    r_mol_h: Chem.Mol,
+    p_reordered: Chem.Mol,
+    r_coords: np.ndarray,
+    p_coords: np.ndarray,
+    r_to_p: list[int],
+) -> tuple[np.ndarray, Chem.Mol, list[int], list[tuple[int, int]], list[tuple[int, int]]]:
+    """Permute chemically equivalent product atoms via Hungarian algorithm to minimize R-P distance.
+
+    Prevents spurious ~100 kcal/mol barriers from swapped -CH3, -NH2, H2O hydrogens
+    or equivalent carboxylate oxygens during interpolation and NEB.
+    """
+    from scipy.optimize import linear_sum_assignment
+
+    n = r_mol_h.GetNumAtoms()
+    perm = list(range(n))
+    cur_coords = p_coords.copy()
+    cur_p_mol = p_reordered
+    cur_map = list(r_to_p)
+
+    # Pass 1: Equivalent heavy-atom groups (e.g., carboxylate oxygens)
+    changed = False
+    heavy_groups = _heavy_equivalence_groups(r_mol_h, cur_p_mol)
+    for grp in heavy_groups:
+        cost = np.zeros((len(grp), len(grp)), dtype=float)
+        for a_i, r_idx in enumerate(grp):
+            for b_i, p_idx in enumerate(grp):
+                diff = r_coords[r_idx] - cur_coords[p_idx]
+                cost[a_i, b_i] = float(np.dot(diff, diff))
+        row_ind, col_ind = linear_sum_assignment(cost)
+        for a_i, b_i in zip(row_ind, col_ind):
+            if grp[a_i] != grp[b_i]:
+                changed = True
+            perm[grp[a_i]] = grp[b_i]
+
+    if changed:
+        cur_coords, cur_p_mol, cur_map, _, _ = _apply_product_permutation(
+            cur_coords, cur_p_mol, cur_map, perm, r_mol_h
+        )
+        perm = list(range(n))
+
+    # Pass 2: Equivalent hydrogen groups (-CH3, -CH2-, -NH2, H2O, etc.)
+    changed_h = False
+    h_groups = _hydrogen_equivalence_groups(r_mol_h, cur_p_mol)
+    for grp in h_groups:
+        cost = np.zeros((len(grp), len(grp)), dtype=float)
+        for a_i, r_idx in enumerate(grp):
+            for b_i, p_idx in enumerate(grp):
+                diff = r_coords[r_idx] - cur_coords[p_idx]
+                cost[a_i, b_i] = float(np.dot(diff, diff))
+        row_ind, col_ind = linear_sum_assignment(cost)
+        for a_i, b_i in zip(row_ind, col_ind):
+            if grp[a_i] != grp[b_i]:
+                changed_h = True
+            perm[grp[a_i]] = grp[b_i]
+
+    if changed_h:
+        cur_coords, cur_p_mol, cur_map, forming, breaking = _apply_product_permutation(
+            cur_coords, cur_p_mol, cur_map, perm, r_mol_h
+        )
+    else:
+        r_bonds = _bond_set(r_mol_h)
+        p_bonds = _bond_set(cur_p_mol)
+        breaking = sorted(r_bonds - p_bonds)
+        forming = sorted(p_bonds - r_bonds)
+
+    return cur_coords, cur_p_mol, cur_map, forming, breaking
+
+
 def assemble_aligned_complexes(
     reactant_smiles: str,
     product_smiles: str,
     *,
-    dock_distance: float = 3.2,
+    dock_distance: float = 3.6,
     min_confidence: float = 0.55,
     random_seed: int = 42,
 ) -> Complex3DResult:
-    """Full atom-mapping -> ETKDGv3+MMFF94 3D embedding -> pre-reaction docking -> Kabsch alignment."""
+    """Full atom-mapping -> ETKDGv3+MMFF94 3D embedding -> safe docking -> Kabsch + Hungarian alignment."""
     mapping = map_reaction_atoms(
         reactant_smiles,
         product_smiles,
@@ -689,7 +819,7 @@ def assemble_aligned_complexes(
     p_mol_h = mapping.p_mol_h
     r_to_p = mapping.r_to_p
 
-    # Generate docked reactant complex (~3.2 Å along forming bond vector)
+    # Generate docked reactant complex at safe non-reactive separation (~3.6 Å, 3.5-4.0 Å window)
     r_coords = _assemble_fragments_docked(
         r_mol_h,
         target_pairs=mapping.forming_bonds,
@@ -697,10 +827,7 @@ def assemble_aligned_complexes(
         random_seed=random_seed,
     )
 
-    # Reorder product molecule atoms to match reactant indexing (via inverse map)
-    p_to_r = [0] * len(r_to_p)
-    for r_i, p_i in enumerate(r_to_p):
-        p_to_r[p_i] = r_i
+    # Reorder product molecule atoms to match reactant indexing
     # RenumberAtoms takes newOrder[new_idx] = old_idx
     p_reordered = Chem.RenumberAtoms(p_mol_h, r_to_p)
 
@@ -712,10 +839,25 @@ def assemble_aligned_complexes(
         random_seed=random_seed + 100,
     )
 
-    # Kabsch-align product onto reactant using heavy-atom masses as weights (more stable for H-transfer)
+    # 1. Kabsch-align product onto reactant using HEAVY-ATOM scaffold only so rotated -CH3 never twists backbone
     symbols = [a.GetSymbol() for a in r_mol_h.GetAtoms()]
-    weights = np.array([1.0 if s == "H" else 12.0 for s in symbols], dtype=float)
-    p_coords_aligned = kabsch_align(p_coords, r_coords, weights=weights)
+    heavy_weights = np.array([0.0 if s == "H" else 12.0 for s in symbols], dtype=float)
+    if float(heavy_weights.sum()) <= 0.0:
+        heavy_weights = np.ones(len(symbols), dtype=float)
+    p_coords_aligned = kabsch_align(p_coords, r_coords, weights=heavy_weights)
+
+    # 2. Hungarian permutation within chemically equivalent groups (-CH3, -NH2, H2O, carboxylate O)
+    p_coords_aligned, p_reordered, r_to_p, forming_bonds, breaking_bonds = permute_equivalent_atoms_hungarian(
+        r_mol_h,
+        p_reordered,
+        r_coords,
+        p_coords_aligned,
+        r_to_p,
+    )
+
+    # 3. Final Kabsch refinement using heavy + spectator weights after permutation
+    final_weights = np.array([1.0 if s == "H" else 12.0 for s in symbols], dtype=float)
+    p_coords_aligned = kabsch_align(p_coords_aligned, r_coords, weights=final_weights)
 
     return Complex3DResult(
         symbols=symbols,
@@ -726,8 +868,8 @@ def assemble_aligned_complexes(
         atom_map=r_to_p,
         mapping_method=mapping.method,
         mapping_confidence=mapping.confidence,
-        forming_bonds=mapping.forming_bonds,
-        breaking_bonds=mapping.breaking_bonds,
+        forming_bonds=forming_bonds,
+        breaking_bonds=breaking_bonds,
         reference_bond_orders_r=_bond_order_dict(r_mol_h),
         reference_bond_orders_p=_bond_order_dict(p_reordered),
     )

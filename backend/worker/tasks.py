@@ -10,7 +10,7 @@ import numpy as np
 from ase import Atoms
 
 from backend.api.cache import JobStore
-from backend.api.schemas import ElementaryStep, SimulationResult
+from backend.api.schemas import ElementaryStep, EndpointCheck, FrequencyReport, SimulationResult
 from backend.chem.bond_tracker import smooth_trajectory_spline, track_trajectory_bonds
 from backend.chem.calculators import (
     EV_TO_KCAL,
@@ -18,12 +18,27 @@ from backend.chem.calculators import (
     build_calculator_bundle,
 )
 from backend.chem.gatekeeper import GatekeeperError, validate_reaction_step
-from backend.chem.mapping_3d import AtomMappingError, assemble_aligned_complexes
-from backend.chem.ts_refine_irc import run_bidirectional_irc
+from backend.chem.mapping_3d import (
+    AtomMappingError,
+    assemble_aligned_complexes,
+    kabsch_align,
+    permute_equivalent_atoms_hungarian,
+)
+from backend.chem.ts_refine_irc import (
+    check_reactant_collapse,
+    optimize_separated_fragments,
+    preoptimize_restrained_complex,
+    run_barrierless_scan,
+    run_bidirectional_irc,
+)
 from backend.chem.ts_router import find_and_verify_ts
 from backend.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+BARRIERLESS_LABEL = "Barrierless / Spontaneous (No Saddle Point)"
+VERIFIED_TS_LABEL = "Verified TS Saddle Point"
+UNVERIFIED_TS_LABEL = "Unverified TS Candidate"
 
 
 def run_simulation_pipeline(
@@ -53,14 +68,15 @@ def run_simulation_pipeline(
     )
     warnings.extend(gk.warnings)
 
-    # 2. Atom Mapping (RXNMapper -> RDKit MCS/AAM) + ETKDGv3/MMFF94 3D + Docking + Kabsch Align
-    emit("mapping_3d", 20, "Mapping reaction atoms and building Kabsch-aligned 3D complexes (ETKDGv3 + MMFF94)...")
+    # 2. Atom Mapping (RXNMapper -> RDKit MCS/AAM) + ETKDGv3/MMFF94 3D + Safe Docking (3.6 Å) + Kabsch + Hungarian
+    emit("mapping_3d", 20, "Mapping atoms, docking at safe separation (3.6 Å), and running Hungarian alignment...")
     complex3d = assemble_aligned_complexes(
         gk.canonical_reactant_smiles,
         gk.canonical_product_smiles,
-        dock_distance=3.2,
+        dock_distance=3.6,
         min_confidence=cfg.mapping_min_confidence,
     )
+    reacting_bonds = sorted(set(complex3d.forming_bonds) | set(complex3d.breaking_bonds))
 
     # 3. Physics-Aware Solvation Routing & Calculator Setup
     emit("calculator", 32, f"Configuring MLIP & solvation routing (solvent={step.solvent}, ionic={step.is_ionic})...")
@@ -78,50 +94,178 @@ def run_simulation_pipeline(
     solv_mode = calc_bundle["solvation_mode"]
     calc_used = calc_bundle["calculator_used"]
 
-    # 4. Hybrid TS Engine (Fast Lane -> Sella -> Freq Check -> automatic Fallback CI-NEB -> Sella -> Freq Check)
-    ts_outcome = find_and_verify_ts(
-        symbols=complex3d.symbols,
-        reactant_pos=complex3d.reactant_positions,
-        product_pos=complex3d.product_positions,
-        calc=active_calc,
-        charge=step.total_charge,
-        spin_multiplicity=step.spin_multiplicity,
-        is_unimolecular=gk.is_unimolecular,
-        reactant_smiles=gk.canonical_reactant_smiles,
-        product_smiles=gk.canonical_product_smiles,
-        fast_lane_adapter=fast_lane_adapter,
-        settings=cfg,
-        progress_cb=emit,
-    )
-    if ts_outcome.fallback_reason:
-        warnings.append(ts_outcome.fallback_reason)
-    if not ts_outcome.freq_report.verified_ts:
-        warnings.append(f"TS frequency warning: {ts_outcome.freq_report.reason}")
+    # 3b. Fragment-First Optimization (prevents spontaneous reactant collapse & gives true ΔE_sep)
+    r_pos = complex3d.reactant_positions
+    p_pos = complex3d.product_positions
+    e_react_sep_ev: float | None = None
+    e_prod_sep_ev: float | None = None
+    is_barrierless = False
+    collapse_reason: str | None = None
 
-    # 5. Bidirectional IRC along verified imaginary vibrational mode
-    emit("irc", 80, "Integrating bidirectional IRC (+mode / -mode) and verifying endpoints...")
-    imag_mode = ts_outcome.imag_mode_cart
-    if imag_mode is None:
-        # Fallback direction along R -> P only if Hessian returned no significant imaginary mode
-        vec = complex3d.product_positions - complex3d.reactant_positions
-        norm = float(np.linalg.norm(vec))
-        imag_mode = vec / norm if norm > 1e-12 else vec
-        warnings.append("Used R->P tangent vector for IRC because Hessian verification did not yield a mode > 50 cm^-1.")
+    # Only run real per-fragment optimization when using real QM/MLIP calculators (not global double-well mock)
+    if cfg.mlip_backend != "mock" and gk.is_bimolecular:
+        emit("calculator", 36, "Optimizing separated reactant & product fragments individually...")
 
-    raw_frames, raw_active_e, raw_arc, raw_ts_idx, ep_check = run_bidirectional_irc(
-        ts_outcome.ts_atoms,
-        active_calc,
-        imag_mode,
-        charge=step.total_charge,
-        spin_multiplicity=step.spin_multiplicity,
-        r_mol_h=complex3d.r_mol_h,
-        p_mol_h=complex3d.p_mol_h,
-    )
-    if not ep_check.verified:
-        warnings.append(ep_check.details)
+        def _frag_calc_builder(q_frag: int, m_frag: int):
+            fb = build_calculator_bundle(
+                charge=q_frag,
+                spin_multiplicity=m_frag,
+                solvent=step.solvent,
+                is_ionic=(q_frag != 0),
+                settings=cfg,
+            )
+            return fb["calculator"]
+
+        r_pos, e_react_sep_ev, _ = optimize_separated_fragments(
+            complex3d.r_mol_h, r_pos, _frag_calc_builder, spin_multiplicity=step.spin_multiplicity
+        )
+        p_pos, e_prod_sep_ev, _ = optimize_separated_fragments(
+            complex3d.p_mol_h, p_pos, _frag_calc_builder, spin_multiplicity=step.spin_multiplicity
+        )
+
+        # Re-align & re-run Hungarian permutation after individual fragment relaxations
+        heavy_w = np.array([0.0 if s == "H" else 12.0 for s in complex3d.symbols], dtype=float)
+        if float(heavy_w.sum()) <= 0.0:
+            heavy_w = np.ones(len(complex3d.symbols), dtype=float)
+        p_pos = kabsch_align(p_pos, r_pos, weights=heavy_w)
+        p_pos, p_reordered, new_map, forming_b, breaking_b = permute_equivalent_atoms_hungarian(
+            complex3d.r_mol_h, complex3d.p_mol_h, r_pos, p_pos, complex3d.atom_map
+        )
+        all_w = np.array([1.0 if s == "H" else 12.0 for s in complex3d.symbols], dtype=float)
+        p_pos = kabsch_align(p_pos, r_pos, weights=all_w)
+        complex3d.p_mol_h = p_reordered
+        complex3d.atom_map = new_map
+        complex3d.forming_bonds = forming_b
+        complex3d.breaking_bonds = breaking_b
+        reacting_bonds = sorted(set(forming_b) | set(breaking_b))
+
+        # Restrained pre-optimization keeps reacting bonds intact before probing for collapse
+        r_pos_restrained = preoptimize_restrained_complex(
+            complex3d.symbols,
+            r_pos,
+            active_calc,
+            reacting_bonds,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+        )
+
+        # Connectivity collapse probe: does unrestrained relaxation turn R straight into P?
+        collapsed, collapsed_pos, c_msg = check_reactant_collapse(
+            complex3d.symbols,
+            r_pos_restrained,
+            active_calc,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+            r_mol_h=complex3d.r_mol_h,
+            p_mol_h=complex3d.p_mol_h,
+            forming_bonds=complex3d.forming_bonds,
+        )
+        if collapsed:
+            is_barrierless = True
+            collapse_reason = c_msg
+            r_pos = r_pos_restrained
+            p_pos = kabsch_align(collapsed_pos, r_pos, weights=all_w)
+            p_pos, p_reordered, new_map, forming_b, breaking_b = permute_equivalent_atoms_hungarian(
+                complex3d.r_mol_h, complex3d.p_mol_h, r_pos, p_pos, complex3d.atom_map
+            )
+            complex3d.p_mol_h = p_reordered
+            complex3d.atom_map = new_map
+            complex3d.forming_bonds = forming_b
+            complex3d.breaking_bonds = breaking_b
+            reacting_bonds = sorted(set(forming_b) | set(breaking_b))
+            warnings.append(f"{BARRIERLESS_LABEL}: {c_msg}")
+        else:
+            r_pos = r_pos_restrained
+
+    # ── Path A: Barrierless / Spontaneous Reaction (NO Fake NEB!) ─────────────
+    if is_barrierless:
+        emit("irc", 68, "Barrierless reaction detected — running smooth approach & transfer scan...")
+        raw_frames, raw_active_e, raw_arc, raw_ts_idx = run_barrierless_scan(
+            complex3d.symbols,
+            r_pos,
+            p_pos,
+            active_calc,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+            n_frames=25,
+        )
+        freq_report = FrequencyReport(
+            verified_ts=False,
+            imaginary_count=0,
+            reason=f"{BARRIERLESS_LABEL}: no transition-state saddle point exists for a spontaneous barrierless transfer.",
+        )
+        ep_check = EndpointCheck(
+            verified=True,
+            backward_matches="reactant",
+            forward_matches="product",
+            swapped=False,
+            details="Separated reactant complex smoothly evolves to product without passing through a saddle point.",
+        )
+        lane_used = "barrierless_scan"
+        fast_lane_model = None
+        fallback_reason = collapse_reason
+        reaction_label = BARRIERLESS_LABEL
+    else:
+        # ── Path B: Normal Hybrid TS Engine (Fast Lane / CI-NEB -> Sella -> Reacting-Bond Hessian Check)
+        ts_outcome = find_and_verify_ts(
+            symbols=complex3d.symbols,
+            reactant_pos=r_pos,
+            product_pos=p_pos,
+            calc=active_calc,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+            is_unimolecular=gk.is_unimolecular,
+            reacting_bonds=reacting_bonds,
+            reactant_smiles=gk.canonical_reactant_smiles,
+            product_smiles=gk.canonical_product_smiles,
+            fast_lane_adapter=fast_lane_adapter,
+            settings=cfg,
+            progress_cb=emit,
+        )
+        freq_report = ts_outcome.freq_report
+        lane_used = ts_outcome.lane_used
+        fast_lane_model = ts_outcome.fast_lane_model
+        fallback_reason = ts_outcome.fallback_reason
+        if fallback_reason:
+            warnings.append(fallback_reason)
+        if not freq_report.verified_ts:
+            warnings.append(f"TS frequency warning: {freq_report.reason}")
+
+        # 5. Bidirectional IRC along verified imaginary vibrational mode
+        emit("irc", 80, "Integrating bidirectional IRC (+mode / -mode) and verifying endpoints...")
+        imag_mode = ts_outcome.imag_mode_cart
+        if imag_mode is None:
+            vec = p_pos - r_pos
+            norm = float(np.linalg.norm(vec))
+            imag_mode = vec / norm if norm > 1e-12 else vec
+            warnings.append("Used R->P tangent vector for IRC because Hessian verification did not yield a mode > 50 cm^-1.")
+
+        raw_frames, raw_active_e, raw_arc, raw_ts_idx, ep_check = run_bidirectional_irc(
+            ts_outcome.ts_atoms,
+            active_calc,
+            imag_mode,
+            charge=step.total_charge,
+            spin_multiplicity=step.spin_multiplicity,
+            r_mol_h=complex3d.r_mol_h,
+            p_mol_h=complex3d.p_mol_h,
+        )
+        if not ep_check.verified:
+            warnings.append(ep_check.details)
+
+        # If both IRC branches still fell into the product well, flag barrierless collapse honestly
+        if ep_check.backward_matches == "product" and ep_check.forward_matches == "product":
+            is_barrierless = True
+            reaction_label = BARRIERLESS_LABEL
+            warnings.append(
+                f"{BARRIERLESS_LABEL}: both IRC branches relaxed to the product well."
+            )
+        elif freq_report.verified_ts and ep_check.verified:
+            reaction_label = VERIFIED_TS_LABEL
+        else:
+            reaction_label = UNVERIFIED_TS_LABEL
 
     # 6. Compute aligned gas-phase vs solvated energies per frame
-    emit("solvation_sp", 88, "Computing gas-phase and xTB-ALPB solvation energies along IRC...")
+    emit("solvation_sp", 88, "Computing gas-phase and xTB-ALPB solvation energies along trajectory...")
     if solv_mode == "gas_plus_sp_alpb":
         energies_gas_ev = raw_active_e
         energies_solv_ev = apply_single_point_solvation(
@@ -134,7 +278,6 @@ def run_simulation_pipeline(
             step.spin_multiplicity,
         )
     elif solv_mode in ("delta_solvation", "alpb_xtb_fallback"):
-        # Active IRC already ran on Delta-Solvation surface; evaluate gas reference cleanly
         energies_solv_ev = raw_active_e
         energies_gas_ev = []
         for pos in raw_frames:
@@ -147,7 +290,7 @@ def run_simulation_pipeline(
         energies_gas_ev = raw_active_e
         energies_solv_ev = list(raw_active_e)
 
-    # 7. Cubic-spline trajectory smoothing preserving endpoints and TS peak
+    # 7. Cubic-spline trajectory smoothing preserving endpoints and peak/TS index
     emit("smoothing", 93, "Spline-smoothing trajectory and computing Alvarez dual-threshold bonds...")
     frames, e_gas_smooth, e_solv_smooth, arc_smooth, ts_idx = smooth_trajectory_spline(
         raw_frames,
@@ -176,9 +319,22 @@ def run_simulation_pipeline(
 
     preferred_ev = rel_solv_ev if solv_mode != "gas_only" else rel_gas_ev
     preferred_kcal = rel_solv_kcal if solv_mode != "gas_only" else rel_gas_kcal
-    barrier_ev = round(max(preferred_ev) - preferred_ev[0], 4)
-    barrier_kcal = round(max(preferred_kcal) - preferred_kcal[0], 2)
-    rxn_energy_kcal = round(preferred_kcal[-1] - preferred_kcal[0], 2)
+
+    if is_barrierless and e_react_sep_ev is not None and e_prod_sep_ev is not None:
+        # Use true separated-fragment thermochemistry for barrierless reactions!
+        delta_sep_ev = e_prod_sep_ev - e_react_sep_ev
+        rxn_energy_kcal = round(delta_sep_ev * EV_TO_KCAL, 2)
+        barrier_ev = 0.0
+        barrier_kcal = 0.0
+        e_r_sep_kcal = round(e_react_sep_ev * EV_TO_KCAL, 2)
+        e_p_sep_kcal = round(e_prod_sep_ev * EV_TO_KCAL, 2)
+        ts_idx = 0
+    else:
+        barrier_ev = round(max(preferred_ev) - preferred_ev[0], 4)
+        barrier_kcal = round(max(preferred_kcal) - preferred_kcal[0], 2)
+        rxn_energy_kcal = round(preferred_kcal[-1] - preferred_kcal[0], 2)
+        e_r_sep_kcal = round(e_react_sep_ev * EV_TO_KCAL, 2) if e_react_sep_ev is not None else None
+        e_p_sep_kcal = round(e_prod_sep_ev * EV_TO_KCAL, 2) if e_prod_sep_ev is not None else None
 
     result = SimulationResult(
         pipeline_version=cfg.pipeline_version,
@@ -189,14 +345,16 @@ def run_simulation_pipeline(
         step_index=step.step_index,
         reaction_class=step.reaction_class,
         is_ionic=(step.is_ionic or step.total_charge != 0),
+        is_barrierless=is_barrierless,
+        reaction_label=reaction_label,
         solvent=step.solvent,
         total_charge=step.total_charge,
         spin_multiplicity=step.spin_multiplicity,
         canonical_reactant_smiles=gk.canonical_reactant_smiles,
         canonical_product_smiles=gk.canonical_product_smiles,
-        lane_used=ts_outcome.lane_used,  # type: ignore[arg-type]
-        fast_lane_model=ts_outcome.fast_lane_model,
-        fallback_reason=ts_outcome.fallback_reason,
+        lane_used=lane_used,  # type: ignore[arg-type]
+        fast_lane_model=fast_lane_model,
+        fallback_reason=fallback_reason,
         solvation_mode=solv_mode,  # type: ignore[arg-type]
         calculator_used=calc_used,
         mapping_method=complex3d.mapping_method,
@@ -215,7 +373,9 @@ def run_simulation_pipeline(
         barrier_ev=barrier_ev,
         barrier_kcal=barrier_kcal,
         reaction_energy_kcal=rxn_energy_kcal,
-        frequency_report=ts_outcome.freq_report,
+        e_react_sep_kcal=e_r_sep_kcal,
+        e_prod_sep_kcal=e_p_sep_kcal,
+        frequency_report=freq_report,
         endpoint_check=ep_check,
         bonds_v2=bonds_v2,
         bonds=bonds_legacy,
@@ -225,6 +385,8 @@ def run_simulation_pipeline(
             "products": gk.canonical_product_smiles.split("."),
             "reaction_class": step.reaction_class,
             "is_ionic": step.is_ionic or step.total_charge != 0,
+            "is_barrierless": is_barrierless,
+            "reaction_label": reaction_label,
         },
         compute_time_s=round(time.perf_counter() - t0, 3),
     )
