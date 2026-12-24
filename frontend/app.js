@@ -34,11 +34,9 @@ function updatePerfProfile() {
   const pill = document.getElementById('mobilePerfPill');
   if (!pill) return;
   if (isMobile) {
-    pill.textContent = 'Mobile · 30 FPS Cap';
-    pill.classList.add('mobile');
+    pill.textContent = '30 FPS (mobile)';
   } else {
-    pill.textContent = 'Desktop · 60 FPS';
-    pill.classList.remove('mobile');
+    pill.textContent = '60 FPS';
   }
 }
 
@@ -93,7 +91,8 @@ const STAGE_ORDER = [
   { key: 'done', label: 'Done' },
 ];
 
-const CHART = { vbW: 360, vbH: 190, left: 48, right: 346, top: 24, bottom: 156 };
+const CHART = { vbW: 340, vbH: 170, left: 38, right: 332, top: 16, bottom: 142 };
+const SPEED_STEPS = [1, 2, 5, 10];
 
 // ── Mutable State ─────────────────────────────────────────────────────────────
 let viewer = null;
@@ -120,6 +119,7 @@ let lastEventId = '0-0';
 let activeJobId = null;
 let chatHistory = [];
 let cameraInitialized = false;
+let exportToastTimer = null;
 
 // ── Initialization & Event Wiring ─────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
@@ -132,7 +132,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Topbar ticker toggles live SSE queue panel
+  // Topbar health dot toggles live SSE queue panel
   document.getElementById('tickerPill').addEventListener('click', () => {
     const qp = document.getElementById('queuePanel');
     if (activeJobId || !qp.hidden) {
@@ -140,26 +140,35 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Export dropdown menu
-  const exportMenuBtn = document.getElementById('exportMenuBtn');
-  const exportDropdown = document.getElementById('exportDropdown');
-  exportMenuBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = exportDropdown.hidden;
-    exportDropdown.hidden = !open;
-    exportMenuBtn.setAttribute('aria-expanded', String(open));
+  // Popover helper (Export, Options, Style)
+  const popovers = [
+    { btn: document.getElementById('exportMenuBtn'), menu: document.getElementById('exportDropdown') },
+    { btn: document.getElementById('optionsMenuBtn'), menu: document.getElementById('optionsMenu') },
+    { btn: document.getElementById('styleMenuBtn'), menu: document.getElementById('stylePopover') },
+  ];
+  const closeAllPopovers = (exceptMenu = null) => {
+    popovers.forEach(({ btn, menu }) => {
+      if (menu !== exceptMenu && !menu.hidden) {
+        menu.hidden = true;
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  };
+  popovers.forEach(({ btn, menu }) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      closeAllPopovers(willOpen ? menu : null);
+      menu.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+    menu.addEventListener('click', (e) => e.stopPropagation());
   });
-  document.addEventListener('click', () => {
-    if (!exportDropdown.hidden) {
-      exportDropdown.hidden = true;
-      exportMenuBtn.setAttribute('aria-expanded', 'false');
-    }
-  });
+  document.addEventListener('click', () => closeAllPopovers());
 
   document.querySelectorAll('[data-export]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      exportDropdown.hidden = true;
-      exportMenuBtn.setAttribute('aria-expanded', 'false');
+      closeAllPopovers();
       const kind = btn.dataset.export;
       if (kind === 'video') exportVideo();
       else if (kind === 'gif') exportGIF();
@@ -168,11 +177,24 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Style mode options inside gear popover
+  document.querySelectorAll('[data-render-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const modeKey = btn.dataset.renderMode;
+      const idx = RENDER_MODES.findIndex((m) => m.key === modeKey);
+      if (idx >= 0) renderModeIdx = idx;
+      document.querySelectorAll('[data-render-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.renderMode === modeKey);
+      });
+      if (activeResult) renderFrame(frameIndex);
+    });
+  });
+
   // AI Chemist Drawer toggle
   document.getElementById('aiDrawerBtn').addEventListener('click', () => toggleAiDrawer());
   document.getElementById('closeAiBtn').addEventListener('click', () => toggleAiDrawer(false));
 
-  // Command dock controls
+  // Command bar controls
   const rxnInput = document.getElementById('rxnInput');
   rxnInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') handleSimulate();
@@ -190,7 +212,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('decomposeBtn').addEventListener('click', () => handleDecompose());
   document.getElementById('simulateBtn').addEventListener('click', () => handleSimulate());
 
-  // Preset chips: populate input + solvent (user clicks Simulate or Decompose)
+  // Quiet preset links populate input + solvent cleanly without cluttering status
   document.querySelectorAll('.preset-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       document.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
@@ -198,12 +220,7 @@ window.addEventListener('DOMContentLoaded', () => {
       rxnInput.value = chip.dataset.rxn || '';
       const solventSel = document.getElementById('solventSelect');
       if (chip.dataset.solvent) solventSel.value = chip.dataset.solvent;
-      const isSmiles = rxnInput.value.includes('>>');
-      setStatus(
-        isSmiles
-          ? `Preset loaded: ${rxnInput.value} (${solventSel.value || 'auto'}). Click Simulate to run.`
-          : `Preset loaded: "${rxnInput.value}". Click Decompose to inspect elementary steps.`
-      );
+      setStatus('');
     });
   });
 
@@ -222,13 +239,7 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('queuePanel').hidden = true;
   });
 
-  // Viewport controls (Rowan-style bottom-right toolbar)
-  document.getElementById('styleToggleBtn').addEventListener('click', () => {
-    renderModeIdx = (renderModeIdx + 1) % RENDER_MODES.length;
-    document.getElementById('styleToggleLabel').textContent = RENDER_MODES[renderModeIdx].label;
-    if (activeResult) renderFrame(frameIndex);
-  });
-
+  // Viewport controls (Rowan-style corner icons)
   document.getElementById('fullscreenBtn').addEventListener('click', () => {
     const wrap = document.getElementById('viewportWrap');
     if (document.fullscreenElement) {
@@ -254,29 +265,19 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Scrubber & playback speed
+  // Scrubber & single speed cycle button
   document.getElementById('playBtn').addEventListener('click', togglePlay);
   document.getElementById('scrubber').addEventListener('input', (e) => scrubTo(e.target.value));
-  document.querySelectorAll('.speed-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      updateSpeed(Number(btn.dataset.speed) || 2);
-    });
+  const speedBtn = document.getElementById('speedCycleBtn');
+  speedBtn.addEventListener('click', () => {
+    const nextIdx = (SPEED_STEPS.indexOf(speedMultiplier) + 1) % SPEED_STEPS.length;
+    const nextSpeed = SPEED_STEPS[nextIdx];
+    updateSpeed(nextSpeed);
+    speedBtn.textContent = `${nextSpeed}x`;
   });
   updateSpeed(2);
 
-  // Warning strip toggle
-  const warnToggle = document.getElementById('warningToggle');
-  warnToggle.addEventListener('click', () => {
-    const detail = document.getElementById('warningDetail');
-    const expanded = detail.hidden;
-    detail.hidden = !expanded;
-    warnToggle.setAttribute('aria-expanded', String(expanded));
-    document.getElementById('warningChevron').textContent = expanded ? '▾' : '▸';
-  });
-
-  // Interactive SVG energy chart scrubbing (bound once!)
+  // Interactive SVG energy chart scrubbing (bound once)
   const svg = document.getElementById('energySvg');
   const scrubFromPointer = (evt) => {
     if (!activeResult || !activeChartMeta) return;
@@ -328,15 +329,22 @@ function bindStarterChips() {
 async function fetchHealth() {
   const dot = document.getElementById('backendDot');
   const pill = document.getElementById('backendPill');
+  const ticker = document.getElementById('tickerPill');
+  const summary = document.getElementById('backendSummary');
   try {
     const res = await fetch(`${API_BASE}/health`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const h = await res.json();
+    const txt = `${h.worker_backend} · ${h.mlip_backend} · q:${h.queue_length}`;
     dot.className = 'dot ok';
-    pill.textContent = `${h.worker_backend} · ${h.mlip_backend} · q:${h.queue_length}`;
+    pill.textContent = txt;
+    ticker.title = `Connected: ${txt}`;
+    if (summary) summary.textContent = `${h.worker_backend} (q:${h.queue_length})`;
   } catch {
     dot.className = 'dot error';
     pill.textContent = 'API offline';
+    ticker.title = 'API offline';
+    if (summary) summary.textContent = 'Offline';
   }
 }
 
@@ -353,9 +361,6 @@ function setButtonsBusy(busy) {
 
 function setExportEnabled(enabled) {
   document.getElementById('exportMenuBtn').disabled = !enabled;
-  document.querySelectorAll('.export-strip [data-export]').forEach((b) => {
-    b.disabled = !enabled;
-  });
 }
 
 function stopActiveStreams() {
@@ -759,64 +764,72 @@ function onSimulationComplete(result) {
   const freq = result.frequency_report || {};
   const ep = result.endpoint_check || {};
   const isBarrierless = Boolean(result.is_barrierless);
-  const label = result.reaction_label || (
+  const fullLabel = result.reaction_label || (
     isBarrierless
       ? 'Barrierless / Spontaneous (No Saddle Point)'
       : (freq.verified_ts ? 'Verified TS Saddle Point' : 'Unverified TS Candidate')
   );
+  const shortLabel = isBarrierless
+    ? 'Barrierless'
+    : (freq.verified_ts ? 'Verified TS' : 'Unverified TS');
 
-  // Status line summary
-  if (isBarrierless) {
-    setStatus(
-      `${label} · ${result.frame_count} frames · Eₐ ≈ ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol`
-    );
+  // Keep status line whisper-quiet on clean success; show warnings/errors when relevant
+  if (!isBarrierless && (!freq.verified_ts || !ep.verified)) {
+    setStatus(`${fullLabel} · check Technical details for verification status.`, 'warn');
   } else {
-    const imagTxt = freq.primary_imaginary_cm1 != null ? `ν_imag ${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹` : 'no imag';
-    setStatus(
-      `${label} · ${result.frame_count} frames · ${imagTxt} · Eₐ = ${result.barrier_kcal.toFixed(2)} kcal/mol · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol`,
-      freq.verified_ts && ep.verified ? '' : 'warn'
-    );
+    setStatus('');
   }
 
-  // Viewport top-left classification badge
+  // Reveal split workspace & scrubber bar
+  document.getElementById('workspace').classList.remove('is-empty');
+  document.getElementById('scrubberBar').hidden = false;
+  document.getElementById('viewportEmpty').hidden = true;
+
+  // Minimal top-left viewport pill
   const badge = document.getElementById('tsClassBadge');
   const badgeDot = document.getElementById('tsClassDot');
   badge.hidden = false;
-  document.getElementById('tsClassText').textContent = label;
+  badge.title = fullLabel;
+  document.getElementById('tsClassText').textContent = shortLabel;
   if (isBarrierless) {
-    badge.className = 'glass-pill warn';
+    badge.className = 'status-pill warn';
     badgeDot.className = 'dot warn';
   } else if (freq.verified_ts) {
-    badge.className = 'glass-pill ok';
+    badge.className = 'status-pill ok';
     badgeDot.className = 'dot ok';
   } else {
-    badge.className = 'glass-pill err';
+    badge.className = 'status-pill err';
     badgeDot.className = 'dot error';
   }
 
-  document.getElementById('viewportEmpty').hidden = true;
-  document.getElementById('frameTag').hidden = false;
-
   // Right-rail KPIs
-  document.getElementById('kpiEa').textContent = isBarrierless ? '≈ 0.00' : result.barrier_kcal.toFixed(2);
-  document.getElementById('kpiEaEv').textContent = `${result.barrier_ev.toFixed(3)} eV`;
-  document.getElementById('kpiDe').textContent = fmtSigned(result.reaction_energy_kcal);
+  document.getElementById('kpiEa').textContent = isBarrierless ? '≈ 0.0' : result.barrier_kcal.toFixed(1);
+  document.getElementById('kpiEaSub').textContent = `kcal/mol · ${result.barrier_ev.toFixed(2)} eV`;
+  document.getElementById('kpiDe').textContent = `${result.reaction_energy_kcal >= 0 ? '+' : ''}${result.reaction_energy_kcal.toFixed(1)}`;
   const deEv = result.reaction_energy_kcal / 23.0605;
-  document.getElementById('kpiDeEv').textContent = `${fmtSigned(deEv)} eV`;
+  document.getElementById('kpiDeSub').textContent = `kcal/mol · ${deEv >= 0 ? '+' : ''}${deEv.toFixed(2)} eV`;
 
-  // Telemetry rows
+  // Compact primary telemetry (3 crisp rows)
   const telFreq = document.getElementById('telFreq');
   if (isBarrierless) {
-    telFreq.textContent = 'No saddle point';
+    telFreq.textContent = 'None (barrierless)';
     telFreq.className = 'warn';
   } else if (freq.primary_imaginary_cm1 != null) {
-    telFreq.textContent = `${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹ (${freq.imaginary_count || 0} imag)`;
+    telFreq.textContent = `${freq.primary_imaginary_cm1.toFixed(1)} cm⁻¹`;
     telFreq.className = freq.verified_ts ? 'ok' : 'warn';
   } else {
     telFreq.textContent = 'None found';
     telFreq.className = 'err';
   }
 
+  const telIrc = document.getElementById('telIrc');
+  telIrc.textContent = ep.verified ? 'Verified R ↔ P' : `Mismatch (${ep.backward_matches}/${ep.forward_matches})`;
+  telIrc.className = ep.verified ? 'ok' : 'warn';
+
+  document.getElementById('telSolvent').textContent = result.solvent || 'gas';
+
+  // Technical details drawer
+  document.getElementById('telLabel').textContent = fullLabel;
   const telMode = document.getElementById('telMode');
   if (isBarrierless) {
     telMode.textContent = 'Constrained scan';
@@ -830,34 +843,30 @@ function onSimulationComplete(result) {
     telMode.textContent = '—';
     telMode.className = '';
   }
-
-  const telIrc = document.getElementById('telIrc');
-  telIrc.textContent = ep.verified ? 'Verified R ↔ P' : `Mismatch (${ep.backward_matches}/${ep.forward_matches})`;
-  telIrc.className = ep.verified ? 'ok' : 'warn';
-
   document.getElementById('telLane').textContent = result.lane_used.replace(/_/g, ' ');
-  document.getElementById('telSolv').textContent = `${result.solvent} · ${result.solvation_mode.replace(/_/g, ' ')}`;
+  document.getElementById('telSolv').textContent = result.solvation_mode.replace(/_/g, ' ');
   document.getElementById('telAam').textContent = `${result.mapping_method || 'n/a'} (${Math.round((result.mapping_confidence || 0) * 100)}%)`;
 
   const telCache = document.getElementById('telCache');
   telCache.textContent = result.cache_hit ? 'SHA-256 Hit' : `Computed (${(result.compute_time_s || 0).toFixed(1)}s)`;
   telCache.className = result.cache_hit ? 'ok' : '';
 
-  // Warnings strip
+  // Warnings note (tucked cleanly inside Technical details)
   const warnStrip = document.getElementById('warningStrip');
-  const warnDetail = document.getElementById('warningDetail');
+  const noticeCount = document.getElementById('noticeCount');
   if (result.warnings && result.warnings.length) {
     warnStrip.hidden = false;
-    document.getElementById('warningHeadline').textContent = `⚠ ${result.warnings.length} pipeline notice(s)`;
-    warnDetail.innerHTML = result.warnings.map((w) => `• ${escapeHtml(w)}`).join('<br />');
-    warnDetail.hidden = true;
-    document.getElementById('warningToggle').setAttribute('aria-expanded', 'false');
-    document.getElementById('warningChevron').textContent = '▸';
+    warnStrip.innerHTML = result.warnings.map((w) => escapeHtml(w)).join('<br />');
+    if (noticeCount) {
+      noticeCount.textContent = `(${result.warnings.length})`;
+      noticeCount.hidden = false;
+    }
   } else {
     warnStrip.hidden = true;
+    if (noticeCount) noticeCount.hidden = true;
   }
 
-  // Element swatch bar
+  // Element swatches inside style popover
   buildLegend(result.symbols);
 
   // Scrubber & TS saddle pin
@@ -881,11 +890,13 @@ function onSimulationComplete(result) {
   // Update AI Chemist context & starter chips
   updateAiContext(result);
 
-  // Ensure viewer exists and render
+  // Ensure viewer exists and resize cleanly after layout switches to 2 columns
   if (!viewer) initViewer();
-  viewer.resize();
-  drawEnergyProfileSVG(result);
-  startPlayback();
+  requestAnimationFrame(() => {
+    viewer.resize();
+    drawEnergyProfileSVG(result);
+    startPlayback();
+  });
 }
 
 function detectDynamicBondPairs(result) {
@@ -1054,7 +1065,6 @@ function renderFrame(idx) {
 
   const isTs = !activeResult.is_barrierless && safeIdx === activeResult.ts_frame_index;
   document.getElementById('frameCounter').textContent = `${safeIdx + 1}/${frames.length}${isTs ? ' TS' : ''}`;
-  document.getElementById('frameTag').textContent = `Frame ${safeIdx + 1} / ${frames.length}${isTs ? ' · TS Saddle' : ''}`;
   document.getElementById('scrubber').value = safeIdx;
 
   // Live bond distance readout for dynamic reacting pairs
@@ -1132,7 +1142,8 @@ function updateSpeed(mult) {
 function buildLegend(symbols) {
   const unique = [...new Set(symbols)].sort();
   const legend = document.getElementById('legend');
-  legend.innerHTML = '<span class="muted">Elements:</span>';
+  const wrap = document.getElementById('legendWrap');
+  legend.innerHTML = '';
   unique.forEach((sym) => {
     const st = ELEMENT_STYLE[sym] || ELEMENT_STYLE.default;
     const item = document.createElement('span');
@@ -1140,6 +1151,7 @@ function buildLegend(symbols) {
     item.innerHTML = `<span class="elem-dot" style="background:${st.color}"></span>${sym}`;
     legend.appendChild(item);
   });
+  if (wrap) wrap.hidden = unique.length === 0;
 }
 
 // ── Interactive SVG Energy Profile (Gas vs. Solvated) ─────────────────────────
@@ -1151,7 +1163,7 @@ function drawEnergyProfileSVG(result) {
 
   const rawMin = Math.min(...all);
   const rawMax = Math.max(...all);
-  const padVal = Math.max(0.5, (rawMax - rawMin) * 0.08);
+  const padVal = Math.max(0.5, (rawMax - rawMin) * 0.1);
   const minE = rawMin - padVal;
   const maxE = rawMax + padVal;
   const span = maxE - minE || 1;
@@ -1163,17 +1175,17 @@ function drawEnergyProfileSVG(result) {
 
   activeChartMeta = { gas, solv, minE, maxE, span, pw, ph, ex, ey };
 
-  // Gridlines
+  // Subtle horizontal reference hairlines
   const grid = document.getElementById('chartGrid');
   grid.innerHTML = '';
-  for (let g = 0; g <= 4; g++) {
-    const y = CHART.top + (g / 4) * ph;
+  for (let g = 0; g <= 2; g++) {
+    const y = CHART.top + (g / 2) * ph;
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
     line.setAttribute('x1', CHART.left);
     line.setAttribute('x2', CHART.right);
     line.setAttribute('y1', y);
     line.setAttribute('y2', y);
-    line.setAttribute('stroke', '#e2ddd2');
+    line.setAttribute('stroke', 'rgba(26,25,23,0.06)');
     line.setAttribute('stroke-width', '1');
     grid.appendChild(line);
   }
@@ -1189,10 +1201,8 @@ function drawEnergyProfileSVG(result) {
     zeroLine.setAttribute('hidden', '');
   }
 
-  document.getElementById('chartYMax').textContent = maxE.toFixed(1);
-  document.getElementById('chartYMid').textContent = ((maxE + minE) / 2).toFixed(1);
-  document.getElementById('chartYMin').textContent = minE.toFixed(1);
-  document.getElementById('chartEmptyText').setAttribute('hidden', '');
+  document.getElementById('chartYMax').textContent = maxE.toFixed(0);
+  document.getElementById('chartYMin').textContent = minE.toFixed(0);
 
   const buildPath = (arr) => arr.map((e, i) => `${i === 0 ? 'M' : 'L'}${ex(i, arr.length).toFixed(1)},${ey(e).toFixed(1)}`).join(' ');
   document.getElementById('gasCurvePath').setAttribute('d', gas.length > 1 ? buildPath(gas) : '');
@@ -1207,10 +1217,6 @@ function drawEnergyProfileSVG(result) {
   } else {
     tsDot.setAttribute('hidden', '');
   }
-
-  const suffix = result.is_barrierless ? ' · Barrierless (no saddle point)' : ' · Click or drag chart to scrub';
-  document.getElementById('barrierSummary').textContent =
-    `Eₐ = ${result.barrier_kcal.toFixed(2)} kcal/mol (${result.barrier_ev.toFixed(3)} eV) · ΔE = ${fmtSigned(result.reaction_energy_kcal)} kcal/mol${suffix}`;
 }
 
 function updateEnergyCursorSVG(idx) {
@@ -1232,6 +1238,19 @@ function updateEnergyCursorSVG(idx) {
 }
 
 // ── Client-Side One-Click Exports (.mp4/.webm, .gif, .csv, .xyz) ──────────────
+function showExportToast(msg, persist = false) {
+  const el = document.getElementById('exportStatus');
+  if (!el) return;
+  el.textContent = msg;
+  el.hidden = false;
+  if (exportToastTimer) clearTimeout(exportToastTimer);
+  if (!persist) {
+    exportToastTimer = setTimeout(() => {
+      el.hidden = true;
+    }, 3200);
+  }
+}
+
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1258,7 +1277,7 @@ function exportXYZ() {
     });
   });
   triggerDownload(new Blob([lines.join('\n') + '\n'], { type: 'chemical/x-xyz' }), 'bondbreak_irc.xyz');
-  document.getElementById('exportStatus').textContent = 'Exported bondbreak_irc.xyz';
+  showExportToast('Exported bondbreak_irc.xyz');
 }
 
 function exportCSV() {
@@ -1277,7 +1296,7 @@ function exportCSV() {
     rows.push(`${i},${rc},${arc},${eGas},${eSolv},${eEv},${isTs}`);
   }
   triggerDownload(new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }), 'bondbreak_energies.csv');
-  document.getElementById('exportStatus').textContent = 'Exported bondbreak_energies.csv';
+  showExportToast('Exported bondbreak_energies.csv');
 }
 
 function getViewerCanvas() {
@@ -1288,11 +1307,10 @@ async function exportVideo() {
   if (!activeResult) return;
   const canvas = getViewerCanvas();
   if (!canvas || !canvas.captureStream || typeof MediaRecorder === 'undefined') {
-    document.getElementById('exportStatus').textContent = 'MediaRecorder unsupported in this browser.';
+    showExportToast('MediaRecorder unsupported in this browser.');
     return;
   }
 
-  const expStatus = document.getElementById('exportStatus');
   const candidates = [
     { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
     { mime: 'video/mp4', ext: 'mp4' },
@@ -1302,7 +1320,7 @@ async function exportVideo() {
   ];
   const chosen = candidates.find((c) => MediaRecorder.isTypeSupported(c.mime)) || { mime: '', ext: 'webm' };
 
-  expStatus.textContent = `Recording ${chosen.ext.toUpperCase()}…`;
+  showExportToast(`Recording ${chosen.ext.toUpperCase()}…`, true);
   const wasPlaying = isPlaying;
   isPlaying = false;
   if (rafId) cancelAnimationFrame(rafId);
@@ -1323,7 +1341,7 @@ async function exportVideo() {
 
   const blob = new Blob(chunks, { type: chosen.mime || 'video/webm' });
   triggerDownload(blob, `bondbreak_reaction.${chosen.ext}`);
-  expStatus.textContent = `Exported bondbreak_reaction.${chosen.ext}`;
+  showExportToast(`Exported bondbreak_reaction.${chosen.ext}`);
   if (wasPlaying) startPlayback();
 }
 
@@ -1332,8 +1350,7 @@ async function exportGIF() {
   const srcCanvas = getViewerCanvas();
   if (!srcCanvas) return;
 
-  const expStatus = document.getElementById('exportStatus');
-  expStatus.textContent = 'Encoding GIF89a…';
+  showExportToast('Encoding GIF89a…', true);
   const wasPlaying = isPlaying;
   isPlaying = false;
   if (rafId) cancelAnimationFrame(rafId);
@@ -1356,7 +1373,7 @@ async function exportGIF() {
 
   const blob = window.BondBreakGIF.encodeGIF(framesRGBA, w, h, 8 * stride);
   triggerDownload(blob, 'bondbreak_reaction.gif');
-  expStatus.textContent = `Exported bondbreak_reaction.gif (${framesRGBA.length} frames)`;
+  showExportToast(`Exported bondbreak_reaction.gif (${framesRGBA.length} frames)`);
   if (wasPlaying) startPlayback();
 }
 

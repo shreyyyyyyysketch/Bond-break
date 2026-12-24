@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BondBreak v6.1 — Reaction Transition State &amp; IRC Studio</title>
-  <meta name="description" content="Async MLIP-powered 3D chemical reaction transition state (TS) and Intrinsic Reaction Coordinate (IRC) simulation platform with Sella refinement, xTB-ALPB solvation, and SSE streaming." />
+  <meta name="description" content="Async MLIP-powered 3D chemical reaction transition state (TS) and Intrinsic Reaction Coordinate (IRC) simulation platform." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -13,32 +13,26 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- ── 1. Slim Top Instrument Bar ─────────────────────────────────────── -->
+    <!-- ── 1. Quiet Topbar ────────────────────────────────────────────────── -->
     <header class="topbar">
       <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <line x1="6.5" y1="16.5" x2="12" y2="7.5" stroke="#2d6a4f" stroke-width="2" stroke-linecap="round" />
           <line x1="12" y1="7.5" x2="17.5" y2="16.5" stroke="#b9382c" stroke-width="2" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
-          <circle cx="6.5" cy="16.5" r="3" fill="#fcfbf8" stroke="#1f1d1a" stroke-width="1.6" />
-          <circle cx="12" cy="7.5" r="3" fill="#2d6a4f" />
-          <circle cx="17.5" cy="16.5" r="3" fill="#fcfbf8" stroke="#b9382c" stroke-width="1.6" />
+          <circle cx="6.5" cy="16.5" r="2.8" fill="#fff" stroke="#1a1917" stroke-width="1.6" />
+          <circle cx="12" cy="7.5" r="2.8" fill="#2d6a4f" />
+          <circle cx="17.5" cy="16.5" r="2.8" fill="#fff" stroke="#b9382c" stroke-width="1.6" />
         </svg>
-        <div class="brand-text">
-          <span class="brand-name">BondBreak</span>
-          <span class="brand-ver">v6.1</span>
-        </div>
-      </div>
-
-      <div class="topbar-center">
-        <button id="tickerPill" class="ticker-pill" type="button" title="Toggle live SSE worker progress panel">
+        <span class="brand-name">BondBreak</span>
+        <span class="brand-ver">v6.1</span>
+        <button id="tickerPill" class="health-dot-btn" type="button" title="Checking API…">
           <span id="backendDot" class="dot"></span>
-          <span id="backendPill">Checking API…</span>
+          <span id="backendPill" class="sr-only">Checking API…</span>
         </button>
-        <span id="mobilePerfPill" class="perf-tag">Desktop · 60 FPS</span>
       </div>
 
       <div class="topbar-actions">
-        <div class="dropdown-wrap">
+        <div class="popover-wrap">
           <button id="exportMenuBtn" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
             <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -47,199 +41,203 @@
             </svg>
             <span>Export</span>
           </button>
-          <div id="exportDropdown" class="dropdown-menu" role="menu" hidden>
-            <button class="dropdown-item" type="button" data-export="video">
-              <span>.mp4 / .webm</span><span>Video</span>
-            </button>
-            <button class="dropdown-item" type="button" data-export="gif">
-              <span>.gif</span><span>GIF89a</span>
-            </button>
-            <button class="dropdown-item" type="button" data-export="csv">
-              <span>.csv</span><span>Energies</span>
-            </button>
-            <button class="dropdown-item" type="button" data-export="xyz">
-              <span>.xyz</span><span>Trajectory</span>
-            </button>
+          <div id="exportDropdown" class="popover-menu" role="menu" hidden>
+            <button class="popover-item" type="button" data-export="video"><span>Video</span><span>.mp4/.webm</span></button>
+            <button class="popover-item" type="button" data-export="gif"><span>Animation</span><span>.gif</span></button>
+            <button class="popover-item" type="button" data-export="csv"><span>Energies</span><span>.csv</span></button>
+            <button class="popover-item" type="button" data-export="xyz"><span>Trajectory</span><span>.xyz</span></button>
           </div>
         </div>
 
-        <button id="aiDrawerBtn" class="btn" type="button" aria-controls="aiDrawer" aria-expanded="false">
+        <button id="aiDrawerBtn" class="btn btn-outline" type="button" aria-controls="aiDrawer" aria-expanded="false">
           <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
-          <span>AI Chemist</span>
+          <span>AI</span>
         </button>
       </div>
     </header>
 
-    <!-- ── 2. Command Dock ────────────────────────────────────────────────── -->
-    <section class="command-dock" aria-label="Reaction simulation input">
-      <div class="dock-inner">
-        <div class="dock-row">
-          <div class="input-shell">
-            <svg class="icon-svg muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M10 2v7.31" />
-              <path d="M14 9.3V2" />
-              <path d="M8.5 2h7" />
-              <path d="M14 9.3a6.5 6.5 0 1 1-4 0" />
-              <path d="M5.52 16h12.96" />
-            </svg>
-            <label for="rxnInput" class="sr-only">Reaction SMILES or natural-language mechanism</label>
-            <input
-              id="rxnInput"
-              type="text"
-              placeholder="Enter SMILES (e.g. CBr.[Cl-]>>CCl.[Br-]) or reaction name (e.g. aldol condensation)"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
+    <!-- ── 2. Centered Minimal Command Bar ────────────────────────────────── -->
+    <section class="command-area" aria-label="Reaction input">
+      <div class="command-bar">
+        <label for="rxnInput" class="sr-only">Reaction SMILES or natural-language mechanism</label>
+        <input
+          id="rxnInput"
+          type="text"
+          placeholder="Describe a reaction or paste SMILES (e.g. CBr.[Cl-]>>CCl.[Br-])"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <span class="bar-divider" aria-hidden="true"></span>
+        <label for="solventSelect" class="sr-only">Solvent</label>
+        <select id="solventSelect" class="solvent-select" title="Solvent">
+          <option value="">Auto solvent</option>
+          <option value="gas">Gas phase</option>
+          <option value="water">Water</option>
+          <option value="acetonitrile">Acetonitrile</option>
+          <option value="dmso">DMSO</option>
+          <option value="ethanol">Ethanol</option>
+          <option value="methanol">Methanol</option>
+          <option value="thf">THF</option>
+          <option value="chloroform">Chloroform</option>
+          <option value="dcm">DCM</option>
+          <option value="toluene">Toluene</option>
+          <option value="hexane">Hexane</option>
+        </select>
+        <button id="simulateBtn" class="btn btn-primary" type="button">Simulate</button>
+      </div>
 
-          <label class="select-shell" for="solventSelect">
-            <span>Solvent</span>
-            <select id="solventSelect">
-              <option value="">Auto</option>
-              <option value="gas">Gas phase</option>
-              <option value="water">Water</option>
-              <option value="acetonitrile">Acetonitrile</option>
-              <option value="dmso">DMSO</option>
-              <option value="ethanol">Ethanol</option>
-              <option value="methanol">Methanol</option>
-              <option value="thf">THF</option>
-              <option value="chloroform">Chloroform</option>
-              <option value="dcm">DCM</option>
-              <option value="toluene">Toluene</option>
-              <option value="hexane">Hexane</option>
-            </select>
-          </label>
-
-          <button id="forceRecomputeBtn" class="toggle-chip" type="button" aria-pressed="false" title="Ignore canonical SHA-256 cache and recompute trajectory">
-            <span class="dot"></span>
-            <span>Bypass cache</span>
-          </button>
-
-          <button id="decomposeBtn" class="btn btn-secondary" type="button">Decompose</button>
-          <button id="simulateBtn" class="btn btn-primary" type="button">Simulate</button>
-        </div>
-
+      <div class="command-subrow">
         <div class="presets-row">
-          <span class="presets-label">Presets:</span>
-          <button type="button" class="preset-chip" data-rxn="CBr.[Cl-]>>CCl.[Br-]" data-solvent="acetonitrile">SN2 Finkelstein</button>
-          <button type="button" class="preset-chip" data-rxn="aldol condensation" data-solvent="water">Aldol (multi-step)</button>
-          <button type="button" class="preset-chip" data-rxn="C=CC=C.C=C>>C1=CCCCC1" data-solvent="gas">Diels–Alder [4+2]</button>
-          <button type="button" class="preset-chip" data-rxn="CC(=O)O.[OH-]>>CC(=O)[O-].O" data-solvent="water">AcOH + OH⁻ (barrierless)</button>
+          <button type="button" class="preset-chip" data-rxn="CBr.[Cl-]>>CCl.[Br-]" data-solvent="acetonitrile">SN2</button>
+          <button type="button" class="preset-chip" data-rxn="aldol condensation" data-solvent="water">Aldol</button>
+          <button type="button" class="preset-chip" data-rxn="C=CC=C.C=C>>C1=CCCCC1" data-solvent="gas">Diels–Alder</button>
+          <button type="button" class="preset-chip" data-rxn="CC(=O)O.[OH-]>>CC(=O)[O-].O" data-solvent="water">AcOH + OH⁻</button>
           <button type="button" class="preset-chip" data-rxn="C#N>>[C-]#[NH+]" data-solvent="gas">HCN → HNC</button>
         </div>
 
-        <div id="statusLine" class="status-line" role="status" aria-live="polite"></div>
+        <div class="sub-actions">
+          <button id="decomposeBtn" class="quiet-link" type="button" title="Break a multi-step reaction into elementary steps">Decompose</button>
+          <div class="popover-wrap">
+            <button id="optionsMenuBtn" class="quiet-link" type="button" aria-haspopup="true" aria-expanded="false" title="Simulation options">Options</button>
+            <div id="optionsMenu" class="popover-menu" hidden>
+              <button id="forceRecomputeBtn" class="toggle-switch" type="button" aria-pressed="false">
+                <span>Bypass cache</span>
+                <span class="switch-pill"></span>
+              </button>
+              <div class="popover-sep"></div>
+              <div class="popover-row">
+                <span>Render profile</span>
+                <span id="mobilePerfPill" class="mono subtle" style="font-size:10.5px;">60 FPS</span>
+              </div>
+              <div class="popover-row">
+                <span>Backend</span>
+                <span id="backendSummary" class="mono subtle" style="font-size:10.5px;">Checking…</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <div id="statusLine" class="status-line" role="status" aria-live="polite"></div>
     </section>
 
-    <!-- ── 3. Expandable Multi-Step Mechanism Strip ───────────────────────── -->
-    <section id="stepsPanel" class="band" hidden>
-      <div class="band-inner">
+    <!-- ── 3. Expandable Multi-Step Strip (hidden until needed) ───────────── -->
+    <section id="stepsPanel" class="band-wrap" hidden>
+      <div class="band-card">
         <div class="band-head">
           <div>
             <div class="band-title">
-              <span>Elementary Step Decomposition (1 TS per Step)</span>
+              <span>Elementary Steps</span>
               <span id="planMeta" class="pill-tag"></span>
             </div>
-            <div id="planRationale" class="mono muted" style="font-size:11px;margin-top:3px;"></div>
+            <div id="planRationale" class="muted" style="font-size:11.5px;margin-top:2px;"></div>
           </div>
           <div class="band-actions">
-            <button id="runAllStepsBtn" class="btn btn-primary btn-sm" type="button" hidden>Run All Sequentially</button>
-            <button id="closeStepsBtn" class="close-btn" type="button" aria-label="Close mechanism strip">×</button>
+            <button id="runAllStepsBtn" class="btn btn-primary btn-sm" type="button" hidden>Run All</button>
+            <button id="closeStepsBtn" class="close-btn" type="button" aria-label="Close steps">×</button>
           </div>
         </div>
         <div id="stepsGrid" class="steps-scroll thin-scroll"></div>
       </div>
     </section>
 
-    <!-- ── 4. Live GPU Waiting Room & SSE Progress Band ───────────────────── -->
-    <section id="queuePanel" class="band band-dim" hidden>
-      <div class="band-inner">
+    <!-- ── 4. Live GPU Queue & SSE Strip (hidden when idle) ───────────────── -->
+    <section id="queuePanel" class="band-wrap" hidden>
+      <div class="band-card">
         <div class="band-head">
           <div class="band-title">
             <span id="queueDot" class="dot pulse"></span>
             <span id="queueTitle">Position #1 in GPU queue...</span>
-            <span id="queueWorkerTag" class="pill-tag">worker: local</span>
+            <span id="queueWorkerTag" class="pill-tag">worker</span>
           </div>
           <div class="band-actions">
-            <span id="queueSub" class="mono muted" style="font-size:11px;"></span>
-            <span id="elapsedLabel" class="mono muted" style="font-size:11px;">0.0s</span>
-            <span id="progressPct" class="mono" style="font-size:11px;font-weight:600;color:var(--primary);">0%</span>
-            <button id="toggleLogBtn" class="btn btn-sm" type="button">SSE Log</button>
-            <button id="closeQueueBtn" class="close-btn" type="button" aria-label="Dismiss progress panel">×</button>
+            <span id="queueSub" class="mono subtle" style="font-size:10.5px;"></span>
+            <span id="elapsedLabel" class="mono subtle" style="font-size:10.5px;">0.0s</span>
+            <span id="progressPct" class="mono" style="font-size:11px;font-weight:600;color:var(--accent);">0%</span>
+            <button id="toggleLogBtn" class="quiet-link" type="button">Log</button>
+            <button id="closeQueueBtn" class="close-btn" type="button" aria-label="Close progress">×</button>
           </div>
         </div>
-
-        <div class="progress-track">
-          <div id="progressFill" class="progress-fill"></div>
-        </div>
-
-        <div id="progressLabel" class="mono muted" style="font-size:11px;">Waiting for worker…</div>
+        <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+        <div id="progressLabel" class="mono subtle" style="font-size:10.5px;">Waiting for worker…</div>
         <div id="stageChips" class="stage-row"></div>
         <pre id="logDrawer" class="log-drawer thin-scroll" hidden></pre>
       </div>
     </section>
 
-    <!-- ── 5. Split Studio Hero Workspace ─────────────────────────────────── -->
-    <main class="studio-grid">
-      <!-- Left: 3D Molecular Stage -->
-      <section class="stage-col" aria-label="3D reaction trajectory viewport">
+    <!-- ── 5. Main Workspace (Centered Hero → Clean Split Studio) ─────────── -->
+    <main id="workspace" class="workspace is-empty">
+      <section class="stage-col" aria-label="3D molecular viewer">
         <div id="viewportWrap" class="viewport-wrap">
           <div id="viewer"></div>
 
           <div id="viewportEmpty" class="viewport-empty">
-            <svg width="46" height="46" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-              <line x1="16" y1="44" x2="32" y2="18" stroke="#2d6a4f" stroke-width="2.6" stroke-linecap="round" />
-              <line x1="32" y1="18" x2="48" y2="44" stroke="#b9382c" stroke-width="2.6" stroke-dasharray="4 4" stroke-linecap="round" />
-              <line x1="16" y1="44" x2="48" y2="44" stroke="#a69f91" stroke-width="1.6" stroke-dasharray="3 5" />
-              <circle cx="16" cy="44" r="6.5" fill="#7a7f87" stroke="#fcfbf8" stroke-width="2" />
-              <circle cx="32" cy="18" r="6" fill="#2d6a4f" stroke="#fcfbf8" stroke-width="2" />
-              <circle cx="48" cy="44" r="6.5" fill="#f2f3f5" stroke="#5a5f69" stroke-width="1.8" />
+            <svg width="42" height="42" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <line x1="16" y1="44" x2="32" y2="18" stroke="#2d6a4f" stroke-width="2.4" stroke-linecap="round" />
+              <line x1="32" y1="18" x2="48" y2="44" stroke="#b9382c" stroke-width="2.4" stroke-dasharray="4 4" stroke-linecap="round" />
+              <circle cx="16" cy="44" r="6" fill="#7d828a" stroke="#faf8f4" stroke-width="2" />
+              <circle cx="32" cy="18" r="5.5" fill="#2d6a4f" stroke="#faf8f4" stroke-width="2" />
+              <circle cx="48" cy="44" r="6" fill="#f1f3f5" stroke="#5a5f69" stroke-width="1.8" />
             </svg>
-            <div class="viewport-empty-title">Ready for transition-state simulation</div>
-            <div class="viewport-empty-sub">Pick a preset above or enter a SMILES reaction to run RDKit validation, Sella saddle-point refinement, and bidirectional IRC.</div>
+            <div class="viewport-empty-title">Simulate a reaction coordinate</div>
+            <div class="viewport-empty-sub">Choose a preset above or enter a SMILES equation to visualize its transition state and IRC path.</div>
           </div>
 
           <div class="overlay-tl">
-            <div id="tsClassBadge" class="glass-pill" hidden>
+            <div id="tsClassBadge" class="status-pill" hidden>
               <span id="tsClassDot" class="dot"></span>
               <span id="tsClassText">—</span>
             </div>
           </div>
 
-          <div class="overlay-tr">
-            <div id="frameTag" class="glass-pill" hidden>Frame 0 / 0</div>
-            <div class="glass-pill legend">
-              <span><span class="swatch-solid">━━</span> Solid (&lt;1.15 R)</span>
-              <span><span class="swatch-form">╌╌</span> Forming</span>
-              <span><span class="swatch-break">╌╌</span> Breaking (1.15–1.40 R)</span>
-            </div>
-          </div>
-
           <div class="overlay-bl">
-            <div id="bondDistReadout" class="glass-pill" hidden></div>
+            <div id="bondDistReadout" class="bond-readout" hidden></div>
           </div>
 
           <div class="overlay-br">
-            <button id="styleToggleBtn" class="viewer-ctrl-btn" type="button" title="Cycle 3D rendering style (Ball &amp; Stick, Stick, Spacefill)">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-              <span id="styleToggleLabel">Ball &amp; Stick</span>
-            </button>
-            <button id="fullscreenBtn" class="viewer-ctrl-btn" type="button" title="Toggle fullscreen viewport" aria-label="Toggle fullscreen">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <div class="popover-wrap">
+              <button id="styleMenuBtn" class="icon-ctrl" type="button" title="Display style &amp; legend" aria-haspopup="true" aria-expanded="false" aria-label="Display style and legend">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+              </button>
+              <div id="stylePopover" class="popover-menu up" hidden>
+                <div class="popover-label">Style</div>
+                <button class="popover-item active" type="button" data-render-mode="ball_stick"><span>Ball &amp; Stick</span><span></span></button>
+                <button class="popover-item" type="button" data-render-mode="stick"><span>Stick</span><span></span></button>
+                <button class="popover-item" type="button" data-render-mode="spacefill"><span>Spacefill</span><span></span></button>
+                <div class="popover-sep"></div>
+                <div class="popover-label">Bonds</div>
+                <div class="popover-row mono" style="font-size:10px;">
+                  <span>━ Solid</span><span class="subtle">&lt;1.15 R</span>
+                </div>
+                <div class="popover-row mono" style="font-size:10px;">
+                  <span class="swatch-form">╌ Forming</span><span class="subtle">1.15–1.40 R</span>
+                </div>
+                <div class="popover-row mono" style="font-size:10px;">
+                  <span class="swatch-break">╌ Breaking</span><span class="subtle">1.15–1.40 R</span>
+                </div>
+                <div id="legendWrap" hidden>
+                  <div class="popover-sep"></div>
+                  <div class="popover-label">Elements</div>
+                  <div id="legend" class="elem-swatches"></div>
+                </div>
+              </div>
+            </div>
+
+            <button id="fullscreenBtn" class="icon-ctrl" type="button" title="Fullscreen" aria-label="Toggle fullscreen">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="15 3 21 3 21 9" />
                 <polyline points="9 21 3 21 3 15" />
                 <line x1="21" y1="3" x2="14" y2="10" />
                 <line x1="3" y1="21" x2="10" y2="14" />
               </svg>
             </button>
-            <button id="resetViewBtn" class="viewer-ctrl-btn" type="button" title="Reset camera view" aria-label="Reset camera view">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button id="resetViewBtn" class="icon-ctrl" type="button" title="Reset view" aria-label="Reset camera view">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
                 <path d="M3 3v5h5" />
               </svg>
@@ -247,16 +245,12 @@
           </div>
         </div>
 
-        <div id="legend" class="elements-bar">
-          <span class="muted">Elements appear once a trajectory is loaded.</span>
-        </div>
-
-        <div class="scrubber-bar">
-          <button id="playBtn" class="btn btn-icon" type="button" title="Play / Pause trajectory" aria-label="Play or pause trajectory" disabled>
-            <svg id="playIcon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <div id="scrubberBar" class="scrubber-bar" hidden>
+          <button id="playBtn" class="btn btn-icon" type="button" aria-label="Play or pause trajectory">
+            <svg id="playIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <polygon points="6,4 20,12 6,20" />
             </svg>
-            <svg id="pauseIcon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+            <svg id="pauseIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
               <rect x="6" y="4" width="4" height="16" rx="1" />
               <rect x="14" y="4" width="4" height="16" rx="1" />
             </svg>
@@ -264,125 +258,85 @@
 
           <div class="scrubber-track-wrap">
             <label for="scrubber" class="sr-only">Trajectory frame scrubber</label>
-            <input id="scrubber" class="precision-scrubber" type="range" min="0" max="0" value="0" disabled />
+            <input id="scrubber" class="precision-scrubber" type="range" min="0" max="0" value="0" />
             <div id="tsSaddlePin" class="ts-pin" title="Transition state saddle point" hidden></div>
           </div>
 
           <span id="frameCounter" class="frame-counter">0/0</span>
-
-          <div class="speed-group" role="group" aria-label="Playback speed">
-            <button type="button" class="speed-btn" data-speed="1">1x</button>
-            <button type="button" class="speed-btn active" data-speed="2">2x</button>
-            <button type="button" class="speed-btn" data-speed="5">5x</button>
-            <button type="button" class="speed-btn" data-speed="10">10x</button>
-          </div>
+          <button id="speedCycleBtn" class="speed-btn" type="button" title="Cycle playback speed">2x</button>
         </div>
 
-        <div class="export-strip">
-          <div class="export-btns">
-            <button class="btn btn-sm" type="button" data-export="video" disabled>Export .mp4/.webm</button>
-            <button class="btn btn-sm" type="button" data-export="gif" disabled>Export .gif</button>
-            <button class="btn btn-sm" type="button" data-export="csv" disabled>Export .csv</button>
-            <button class="btn btn-sm" type="button" data-export="xyz" disabled>Export .xyz</button>
-          </div>
-          <span id="exportStatus" class="export-status">Client-side WebGL &amp; data exports</span>
-        </div>
+        <div id="exportStatus" class="export-toast" hidden></div>
       </section>
 
-      <!-- Right: Analytics & Thermochemistry Rail -->
-      <aside class="analytics-rail" aria-label="Reaction energetics and telemetry">
-        <div class="rail-section">
-          <div class="kpi-grid">
-            <div class="kpi-cell">
-              <span class="rail-label">Activation Barrier (Eₐ)</span>
-              <div class="kpi-value-row">
-                <span id="kpiEa" class="kpi-num">—</span>
-                <span class="kpi-unit">kcal/mol</span>
-              </div>
-              <span id="kpiEaEv" class="kpi-sub">— eV</span>
-            </div>
-            <div class="kpi-cell">
-              <span class="rail-label">Reaction Energy (ΔE)</span>
-              <div class="kpi-value-row">
-                <span id="kpiDe" class="kpi-num">—</span>
-                <span class="kpi-unit">kcal/mol</span>
-              </div>
-              <span id="kpiDeEv" class="kpi-sub neutral">— eV</span>
-            </div>
+      <!-- Right: Calm Open Analytics Rail (hidden until a simulation loads) -->
+      <aside id="analyticsRail" class="analytics-rail" aria-label="Reaction energetics">
+        <div class="kpi-row">
+          <div>
+            <div class="kpi-label">Barrier (Eₐ)</div>
+            <div id="kpiEa" class="kpi-value">—</div>
+            <div id="kpiEaSub" class="kpi-unit">kcal/mol</div>
+          </div>
+          <div>
+            <div class="kpi-label">Reaction (ΔE)</div>
+            <div id="kpiDe" class="kpi-value">—</div>
+            <div id="kpiDeSub" class="kpi-unit">kcal/mol</div>
           </div>
         </div>
 
-        <div class="rail-section">
-          <div class="energy-head">
-            <span class="rail-label">Energy Profile</span>
-            <div class="energy-legend">
-              <span><i class="lg-gas"></i>Gas MLIP</span>
-              <span><i class="lg-solv"></i>Solvated</span>
+        <div class="chart-block">
+          <div class="chart-head">
+            <span>Energy Profile</span>
+            <div class="chart-legend">
+              <span><i class="lg-gas"></i>Gas</span>
+              <span><i class="lg-solv"></i>Solv</span>
             </div>
           </div>
-          <div class="svg-frame">
-            <svg id="energySvg" viewBox="0 0 360 190" role="img" aria-label="Reaction energy profile chart">
-              <g id="chartGrid"></g>
-              <line id="zeroAxisLine" x1="48" y1="95" x2="346" y2="95" stroke="#cfc9bc" stroke-width="1" stroke-dasharray="2 3" hidden />
-              <text x="8" y="14" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">kcal/mol</text>
-              <text id="chartYMax" x="42" y="28" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">—</text>
-              <text id="chartYMid" x="42" y="92" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">—</text>
-              <text id="chartYMin" x="42" y="156" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">—</text>
-              <text x="48" y="178" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">Reactants</text>
-              <text x="197" y="178" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">IRC Coordinate</text>
-              <text x="346" y="178" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#635e54">Products</text>
-              <path id="gasCurvePath" fill="none" stroke="#5c5a52" stroke-width="1.6" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round" />
-              <path id="solvCurvePath" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
-              <line id="chartScrubberLine" x1="48" y1="20" x2="48" y2="160" stroke="#1f1d1a" stroke-width="1" stroke-opacity="0.32" hidden />
-              <circle id="chartTsDot" cx="0" cy="0" r="5.5" fill="#b9382c" stroke="#fcfbf8" stroke-width="1.6" hidden />
-              <circle id="chartActiveDot" cx="0" cy="0" r="3" fill="#2d6a4f" stroke="#fcfbf8" stroke-width="1.2" hidden />
-              <text id="chartEmptyText" x="197" y="96" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#a69f91">Run a simulation to plot profile</text>
-            </svg>
+          <svg id="energySvg" viewBox="0 0 340 170" role="img" aria-label="Reaction energy profile">
+            <g id="chartGrid"></g>
+            <line id="zeroAxisLine" x1="38" y1="85" x2="332" y2="85" stroke="rgba(26,25,23,0.12)" stroke-width="1" stroke-dasharray="2 3" hidden />
+            <text id="chartYMax" x="32" y="20" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">—</text>
+            <text id="chartYMin" x="32" y="142" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">—</text>
+            <text x="38" y="162" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">R</text>
+            <text x="185" y="162" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">Reaction Coordinate</text>
+            <text x="332" y="162" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">P</text>
+            <path id="gasCurvePath" fill="none" stroke="#969085" stroke-width="1.4" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round" />
+            <path id="solvCurvePath" fill="none" stroke="#2d6a4f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            <line id="chartScrubberLine" x1="38" y1="14" x2="38" y2="146" stroke="#1a1917" stroke-width="1" stroke-opacity="0.24" hidden />
+            <circle id="chartTsDot" cx="0" cy="0" r="5" fill="#b9382c" stroke="#faf9f6" stroke-width="1.5" hidden />
+            <circle id="chartActiveDot" cx="0" cy="0" r="2.8" fill="#2d6a4f" stroke="#faf9f6" stroke-width="1.2" hidden />
+          </svg>
+        </div>
+
+        <dl class="telemetry-compact">
+          <div class="tel-row">
+            <dt>Imaginary Mode</dt>
+            <dd id="telFreq">—</dd>
           </div>
-          <div id="barrierSummary" class="mono muted" style="font-size:10px;margin-top:6px;">Click or drag on the chart to scrub frames.</div>
-        </div>
+          <div class="tel-row">
+            <dt>IRC Endpoints</dt>
+            <dd id="telIrc">—</dd>
+          </div>
+          <div class="tel-row">
+            <dt>Solvent</dt>
+            <dd id="telSolvent">—</dd>
+          </div>
+        </dl>
 
-        <div class="rail-section">
-          <div class="rail-label">Verification Telemetry</div>
-          <dl class="telemetry-list">
-            <div class="telemetry-row">
-              <dt>TS Frequency</dt>
-              <dd id="telFreq">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>Reaction Mode</dt>
-              <dd id="telMode">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>IRC Endpoints</dt>
-              <dd id="telIrc">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>Solver Lane</dt>
-              <dd id="telLane">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>Solvation Mode</dt>
-              <dd id="telSolv">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>Atom Mapping</dt>
-              <dd id="telAam">—</dd>
-            </div>
-            <div class="telemetry-row">
-              <dt>Cache Status</dt>
-              <dd id="telCache">—</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div id="warningStrip" class="warning-strip" hidden>
-          <button id="warningToggle" class="warning-toggle" type="button" aria-expanded="false">
-            <span id="warningHeadline">⚠ Pipeline notices</span>
-            <span id="warningChevron">▸</span>
-          </button>
-          <div id="warningDetail" class="warning-detail" hidden></div>
-        </div>
+        <details class="details-drawer">
+          <summary><span class="details-chevron">▸</span> Technical details <span id="noticeCount" class="subtle mono" style="font-size:10px;" hidden></span></summary>
+          <div class="details-body">
+            <dl class="telemetry-compact">
+              <div class="tel-row"><dt>Classification</dt><dd id="telLabel">—</dd></div>
+              <div class="tel-row"><dt>Reaction Mode</dt><dd id="telMode">—</dd></div>
+              <div class="tel-row"><dt>Solver Lane</dt><dd id="telLane">—</dd></div>
+              <div class="tel-row"><dt>Solvation Mode</dt><dd id="telSolv">—</dd></div>
+              <div class="tel-row"><dt>Atom Mapping</dt><dd id="telAam">—</dd></div>
+              <div class="tel-row"><dt>Cache</dt><dd id="telCache">—</dd></div>
+            </dl>
+            <div id="warningStrip" class="warning-note" style="margin-top:10px;" hidden></div>
+          </div>
+        </details>
       </aside>
     </main>
 
@@ -391,27 +345,27 @@
       <div class="ai-head">
         <div>
           <h2>AI Chemist</h2>
-          <p>Groq Mechanism &amp; TS Diagnostics</p>
+          <p>TS geometry, modes &amp; solvation</p>
         </div>
         <button id="closeAiBtn" class="close-btn" type="button" aria-label="Close AI Chemist drawer">×</button>
       </div>
       <div class="ai-context">
-        <span id="aiContextLabel">No active simulation loaded</span>
+        <span id="aiContextLabel">No simulation loaded</span>
       </div>
       <div id="chatMessages" class="ai-thread thin-scroll">
         <div class="chat-bubble ai">
           <span class="chat-role">BondBreak AI</span>
-          Ask about transition-state geometry, imaginary modes, solvation shifts, or why a reaction is barrierless.
+          Ask about the transition state, imaginary mode, solvation shift, or why a step is barrierless.
         </div>
       </div>
       <div id="aiStarters" class="ai-starters">
         <button class="starter-chip" type="button">Explain the imaginary mode</button>
-        <button class="starter-chip" type="button">How does solvation affect Ea?</button>
+        <button class="starter-chip" type="button">How does solvation affect Eₐ?</button>
         <button class="starter-chip" type="button">Why are bonds dashed at the TS?</button>
       </div>
       <form id="chatForm" class="ai-form">
         <label for="chatInput" class="sr-only">Ask AI Chemist</label>
-        <input id="chatInput" type="text" placeholder="Ask about TS geometry, mode, or solvation…" autocomplete="off" />
+        <input id="chatInput" type="text" placeholder="Ask a question…" autocomplete="off" />
         <button id="chatSendBtn" class="btn btn-primary btn-sm" type="submit">Send</button>
       </form>
     </aside>
