@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     ts_min_imag_freq_cm1: float = 50.0
     mapping_min_confidence: float = 0.55
 
+    # IRC Diagnostics & Sanity Thresholds
+    irc_max_abs_de_kcal: float = 50.0
+    irc_max_step_jump_kcal: float = 12.0
+    irc_coupled_bond_delta_ang: float = 0.15
+    irc_bond_thresholds_ang_raw: str = "1.8,2.0,2.2"
+
     # Modal settings
     modal_app_name: str = "bondbreak-v6"
     modal_gpu_type: str = "T4"
@@ -68,6 +74,15 @@ class Settings(BaseSettings):
     @property
     def allowed_elements(self) -> frozenset[str]:
         return frozenset(e.strip() for e in self.allowed_elements_raw.split(",") if e.strip())
+
+    @property
+    def irc_bond_thresholds_ang(self) -> tuple[float, ...]:
+        values: list[float] = []
+        for token in self.irc_bond_thresholds_ang_raw.split(","):
+            token = token.strip()
+            if token:
+                values.append(float(token))
+        return tuple(values) if values else (1.8, 2.0, 2.2)
 
     @property
     def cors_origin_list(self) -> list[str]:

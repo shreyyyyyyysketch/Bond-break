@@ -38,6 +38,7 @@ import time
 
 from backend.api.schemas import ElementaryStep
 from backend.chem.gatekeeper import validate_reaction_step
+from backend.chem.irc_diagnostics import classify_validation_tier
 from backend.config import get_settings
 from backend.worker.tasks import run_simulation_pipeline
 
@@ -73,6 +74,12 @@ row = {
     "reaction_label": "",
     "lane_used": "",
     "confidence_tier": "",
+    "validation_tier": "",
+    "mismatch_reason": None,
+    "no_bond_change": False,
+    "unphysical_energy": False,
+    "reference_mismatch": False,
+    "is_smooth": True,
     "calculator_used": "",
     "stepwise_detected": False,
     "stepwise_mechanism": None,
@@ -108,15 +115,38 @@ res = run_simulation_pipeline(
 
 freq = res.get("frequency_report") or {}
 ep = res.get("endpoint_check") or {}
+sanity = res.get("irc_sanity") or {}
+energy_ref = res.get("energy_reference") or {}
+smoothness = res.get("irc_smoothness") or {}
 thermo = res.get("thermo") or {}
 stepwise = res.get("stepwise_suggestion") or {}
+
+verified_ts = bool(freq.get("verified_ts", False))
+ep_ok = bool(ep.get("verified", False))
+is_barrierless = bool(res.get("is_barrierless", False))
+no_bond_change = bool(sanity.get("no_bond_change", False))
+unphysical_energy = bool(energy_ref.get("unphysical_energy", False))
+reference_mismatch = bool(energy_ref.get("reference_mismatch", False))
+is_smooth = bool(smoothness.get("is_smooth", True))
+mismatch_reason = ep.get("mismatch_reason")
+validation_tier = res.get("validation_tier") or classify_validation_tier(
+    no_bond_change=no_bond_change,
+    unphysical_energy=unphysical_energy,
+    reference_mismatch=reference_mismatch,
+    is_smooth=is_smooth,
+    verified_ts=verified_ts,
+    ep_verified=ep_ok,
+    is_barrierless=is_barrierless,
+    mismatch_reason=mismatch_reason,
+    coupled_modes_count=len(ep.get("coupled_modes") or []),
+)
 
 row.update(
     {
         "status": "ok",
-        "verified_ts": bool(freq.get("verified_ts", False)),
-        "ep_ok": bool(ep.get("verified", False)),
-        "is_barrierless": bool(res.get("is_barrierless", False)),
+        "verified_ts": verified_ts,
+        "ep_ok": ep_ok,
+        "is_barrierless": is_barrierless,
         "barrier_kcal": res.get("barrier_kcal"),
         "reaction_energy_kcal": res.get("reaction_energy_kcal"),
         "delta_g_ddagger_kcal": thermo.get("delta_g_ddagger_kcal"),
@@ -124,6 +154,12 @@ row.update(
         "reaction_label": res.get("reaction_label", ""),
         "lane_used": res.get("lane_used", ""),
         "confidence_tier": res.get("confidence_tier", ""),
+        "validation_tier": validation_tier,
+        "mismatch_reason": mismatch_reason,
+        "no_bond_change": no_bond_change,
+        "unphysical_energy": unphysical_energy,
+        "reference_mismatch": reference_mismatch,
+        "is_smooth": is_smooth,
         "calculator_used": res.get("calculator_used", ""),
         "stepwise_detected": bool(stepwise.get("detected", False)),
         "stepwise_mechanism": stepwise.get("mechanism_type"),
@@ -133,6 +169,25 @@ row.update(
 
 print(SENTINEL + json.dumps(row), flush=True)
 """
+
+
+def _resolve_validation_tier(row: dict[str, Any]) -> str:
+    tier = row.get("validation_tier")
+    if tier in ("clean_pass", "ambiguous_edge", "quarantine_fail"):
+        return str(tier)
+    no_bond_change = bool(row.get("no_bond_change", False))
+    unphysical_energy = bool(row.get("unphysical_energy", False))
+    reference_mismatch = bool(row.get("reference_mismatch", False))
+    if no_bond_change or unphysical_energy or reference_mismatch:
+        return "quarantine_fail"
+    is_smooth = bool(row.get("is_smooth", True))
+    verified_ts = bool(row.get("verified_ts", False))
+    ep_ok = bool(row.get("ep_ok", False))
+    is_barrierless = bool(row.get("is_barrierless", False))
+    mismatch_reason = row.get("mismatch_reason")
+    if ((verified_ts and ep_ok) or (is_barrierless and ep_ok)) and is_smooth and mismatch_reason is None:
+        return "clean_pass"
+    return "ambiguous_edge"
 
 
 def load_reactions(
@@ -168,6 +223,9 @@ def compute_benchmark_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     barrierless_count = 0
     gk_reject_ok = 0
     stepwise_detected_count = 0
+    clean_pass_count = 0
+    ambiguous_edge_count = 0
+    quarantine_fail_count = 0
     abs_errors: list[float] = []
     total_runtime_s = 0.0
 
@@ -177,6 +235,9 @@ def compute_benchmark_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         verified_ts = bool(row.get("verified_ts", False))
         ep_ok = bool(row.get("ep_ok", False))
         is_barrierless = bool(row.get("is_barrierless", False))
+        no_bond_change = bool(row.get("no_bond_change", False))
+        unphysical_energy = bool(row.get("unphysical_energy", False))
+        reference_mismatch = bool(row.get("reference_mismatch", False))
         lit_ea = row.get("lit_ea_kcal")
         barrier = row.get("barrier_kcal")
 
@@ -200,7 +261,21 @@ def compute_benchmark_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             false_positive_ts += 1
 
         if status == "ok":
-            if verified_ts and ep_ok:
+            tier = _resolve_validation_tier(row)
+            is_quarantined = (
+                tier == "quarantine_fail"
+                or no_bond_change
+                or unphysical_energy
+                or reference_mismatch
+            )
+            if is_quarantined:
+                quarantine_fail_count += 1
+            elif tier == "clean_pass":
+                clean_pass_count += 1
+            else:
+                ambiguous_edge_count += 1
+
+            if verified_ts and ep_ok and not is_quarantined:
                 verified_ts_count += 1
             if is_barrierless:
                 barrierless_count += 1
@@ -208,6 +283,7 @@ def compute_benchmark_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 expected != "gk_reject"
                 and lit_ea is not None
                 and barrier is not None
+                and not is_quarantined
                 and (verified_ts or is_barrierless)
             ):
                 abs_errors.append(abs(float(barrier) - float(lit_ea)))
@@ -224,6 +300,9 @@ def compute_benchmark_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "verified_ts_count": verified_ts_count,
         "barrierless_count": barrierless_count,
         "gk_reject_ok": gk_reject_ok,
+        "clean_pass_count": clean_pass_count,
+        "ambiguous_edge_count": ambiguous_edge_count,
+        "quarantine_fail_count": quarantine_fail_count,
         "barrier_mae_kcal": barrier_mae_kcal,
         "mae_n": len(abs_errors),
         "stepwise_detected_count": stepwise_detected_count,
@@ -267,6 +346,12 @@ def run_single_case(case: dict[str, Any], *, timeout: float) -> dict[str, Any]:
         "reaction_label": "",
         "lane_used": "",
         "confidence_tier": "",
+        "validation_tier": "",
+        "mismatch_reason": None,
+        "no_bond_change": False,
+        "unphysical_energy": False,
+        "reference_mismatch": False,
+        "is_smooth": True,
         "calculator_used": "",
         "stepwise_detected": False,
         "stepwise_mechanism": None,
@@ -324,6 +409,7 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
         "Expected",
         "Status",
         "Outcome",
+        "Tier",
         "Barrier",
         "Lit Ea",
         "ΔG‡",
@@ -332,7 +418,7 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
         "Stepwise",
         "Time(s)",
     )
-    widths = (22, 12, 10, 12, 8, 8, 8, 8, 4, 12, 7)
+    widths = (22, 12, 10, 12, 15, 8, 8, 8, 8, 4, 12, 7)
 
     def fmt_row(cols: tuple[str, ...]) -> str:
         return "  ".join(str(c)[:w].ljust(w) for c, w in zip(cols, widths))
@@ -345,7 +431,9 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
         status = r.get("status", "ok")
         if status == "gk_reject":
             outcome = r.get("gk_error_code") or "rejected"
+            tier_str = "—"
         elif status == "ok":
+            tier_str = _resolve_validation_tier(r)
             if r.get("verified_ts") and r.get("ep_ok"):
                 outcome = "verified_ts"
             elif r.get("verified_ts") and not r.get("ep_ok"):
@@ -356,6 +444,7 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
                 outcome = "unverified"
         else:
             outcome = status
+            tier_str = "—"
 
         ep_str = "yes" if r.get("ep_ok") else ("—" if status != "ok" else "no")
         sw_str = (r.get("stepwise_mechanism") or "yes") if r.get("stepwise_detected") else "—"
@@ -366,6 +455,7 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
                     str(r.get("expected", "")),
                     str(status),
                     str(outcome),
+                    str(tier_str),
                     _fmt_num(r.get("barrier_kcal")),
                     _fmt_num(r.get("lit_ea_kcal")),
                     _fmt_num(r.get("delta_g_ddagger_kcal")),
@@ -388,6 +478,9 @@ def print_summary_table(rows: list[dict[str, Any]], summary: dict[str, Any]) -> 
         f"verified_ts={summary['verified_ts_count']}  "
         f"barrierless={summary['barrierless_count']}  "
         f"gk_reject_ok={summary['gk_reject_ok']}  "
+        f"clean_pass={summary['clean_pass_count']}  "
+        f"ambiguous_edge={summary['ambiguous_edge_count']}  "
+        f"quarantine_fail={summary['quarantine_fail_count']}  "
         f"stepwise={summary['stepwise_detected_count']}  "
         f"mae={mae_str}  "
         f"runtime={summary['total_runtime_s']:.2f}s"

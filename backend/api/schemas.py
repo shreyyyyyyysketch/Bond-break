@@ -120,6 +120,70 @@ class EndpointCheck(BaseModel):
     backward_matches: Literal["reactant", "product", "mismatch"] = "mismatch"
     swapped: bool = False
     details: str = ""
+    mismatch_reason: (
+        Literal[
+            "endpoint_graph_mismatch",
+            "valence_perception_ambiguity",
+            "premature_irc_stop",
+            "competing_edge_stretch",
+            "solvent_shift",
+            "no_bond_change",
+        ]
+        | None
+    ) = None
+    coupled_modes: list[dict[str, Any]] = Field(default_factory=list)
+    distance_fallback_used: bool = False
+    heavy_atom_match_bwd: bool | None = None
+    heavy_atom_match_fwd: bool | None = None
+    bwd_edge_diff: int = 0
+    fwd_edge_diff: int = 0
+
+
+class IRCSanityReport(BaseModel):
+    """Trajectory bond-change, fragment-count, and threshold-sensitivity diagnostics."""
+
+    no_bond_change: bool = False
+    max_delta_r_ang: float = 0.0
+    max_delta_r_all_ang: float = 0.0
+    primary_bond: dict[str, Any] | None = None
+    broken_bonds: list[dict[str, Any]] = Field(default_factory=list)
+    formed_bonds: list[dict[str, Any]] = Field(default_factory=list)
+    fragment_count_start: int = 1
+    fragment_count_end: int = 1
+    fragment_count_delta: int = 0
+    threshold_sensitivity: dict[str, Any] = Field(default_factory=dict)
+    coupled_modes: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EnergyReferenceCheck(BaseModel):
+    """Energy magnitude, continuity, and gas-vs-solvated reference consistency diagnostics."""
+
+    unphysical_energy: bool = False
+    reference_mismatch: bool = False
+    reference_consistent: bool = True
+    solvent: str = "gas"
+    solvation_mode: str = "gas_only"
+    delta_e_gas_kcal: float = 0.0
+    delta_e_solv_kcal: float = 0.0
+    max_step_jump_gas_kcal: float = 0.0
+    max_step_jump_solv_kcal: float = 0.0
+    max_solvent_shift_kcal: float = 0.0
+    non_monotone_energy_jumps: int = 0
+    flags: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class IRCSmoothnessReport(BaseModel):
+    """IRC trajectory smoothness, zig-zag oscillation, and imaginary-mode alignment diagnostics."""
+
+    is_smooth: bool = True
+    zigzag_frame_count: int = 0
+    zigzag_pairs: list[list[int]] = Field(default_factory=list)
+    step_size_cv: float = 0.0
+    h_oscillation_ang: float = 0.0
+    branch_non_monotone_steps: int = 0
+    imag_mode_alignment: float | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ThermoReport(BaseModel):
@@ -227,6 +291,10 @@ class SimulationResult(BaseModel):
     e_prod_sep_kcal: float | None = None
     frequency_report: FrequencyReport
     endpoint_check: EndpointCheck
+    irc_sanity: IRCSanityReport | None = None
+    energy_reference: EnergyReferenceCheck | None = None
+    irc_smoothness: IRCSmoothnessReport | None = None
+    validation_tier: Literal["clean_pass", "ambiguous_edge", "quarantine_fail"] = "clean_pass"
     thermo: ThermoReport | None = None
     refinement: RefinementReport | None = None
     selectivity: SelectivityReport | None = None

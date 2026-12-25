@@ -13,7 +13,10 @@ from backend.api.cache import JobStore
 from backend.api.schemas import (
     ElementaryStep,
     EndpointCheck,
+    EnergyReferenceCheck,
     FrequencyReport,
+    IRCSanityReport,
+    IRCSmoothnessReport,
     RefinementReport,
     SelectivityReport,
     SimulationResult,
@@ -29,6 +32,12 @@ from backend.chem.calculators import (
 )
 from backend.chem.conformers import rank_conformer_seeds, should_run_conformer_search
 from backend.chem.gatekeeper import GatekeeperError, validate_reaction_step
+from backend.chem.irc_diagnostics import (
+    analyze_energy_sanity,
+    analyze_irc_smoothness,
+    analyze_trajectory_bonds,
+    classify_validation_tier,
+)
 from backend.chem.mapping_3d import (
     AtomMappingError,
     assemble_aligned_complexes,
@@ -202,6 +211,7 @@ def run_simulation_pipeline(
             r_pos = r_pos_restrained
 
     # ── Path A: Barrierless / Spontaneous Reaction (NO Fake NEB!) ─────────────
+    imag_mode_cart: np.ndarray | None = None
     if is_barrierless:
         emit("irc", 68, "Barrierless reaction detected — running relaxed approach & transfer scan...")
         raw_frames, raw_active_e, raw_arc, raw_ts_idx = run_barrierless_scan(
@@ -258,7 +268,8 @@ def run_simulation_pipeline(
 
         # 5. Bidirectional IRC along verified imaginary vibrational mode
         emit("irc", 80, "Integrating bidirectional IRC (+mode / -mode) and verifying endpoints...")
-        imag_mode = ts_outcome.imag_mode_cart
+        imag_mode_cart = ts_outcome.imag_mode_cart
+        imag_mode = imag_mode_cart
         if imag_mode is None:
             vec = p_pos - r_pos
             norm = float(np.linalg.norm(vec))
@@ -273,6 +284,8 @@ def run_simulation_pipeline(
             spin_multiplicity=step.spin_multiplicity,
             r_mol_h=complex3d.r_mol_h,
             p_mol_h=complex3d.p_mol_h,
+            reacting_bonds=reacting_bonds,
+            solvent=step.solvent,
         )
         if not ep_check.verified:
             warnings.append(ep_check.details)
@@ -381,6 +394,99 @@ def run_simulation_pipeline(
             reaction_label = UNVERIFIED_TS_LABEL
             warnings.append(freq_report.reason)
 
+    # 8b. IRC Trajectory Bond-Change, Energy/Reference Consistency, and Smoothness Diagnostics
+    irc_sanity_report = IRCSanityReport.model_validate(
+        analyze_trajectory_bonds(
+            complex3d.symbols,
+            frames,
+            reacting_bonds=reacting_bonds,
+            thresholds_ang=cfg.irc_bond_thresholds_ang,
+            coupled_delta_ang=cfg.irc_coupled_bond_delta_ang,
+        )
+    )
+    if not ep_check.coupled_modes and irc_sanity_report.coupled_modes:
+        reacting_pair_set = {(min(a, b), max(a, b)) for a, b in reacting_bonds}
+        primary = irc_sanity_report.primary_bond
+        primary_pair = (
+            (min(int(primary["i"]), int(primary["j"])), max(int(primary["i"]), int(primary["j"])))
+            if isinstance(primary, dict) and "i" in primary and "j" in primary
+            else None
+        )
+        competing_modes = [
+            mode
+            for mode in irc_sanity_report.coupled_modes
+            if isinstance(mode, dict)
+            and "i" in mode
+            and "j" in mode
+            and (min(int(mode["i"]), int(mode["j"])), max(int(mode["i"]), int(mode["j"])))
+            not in reacting_pair_set
+            and (min(int(mode["i"]), int(mode["j"])), max(int(mode["i"]), int(mode["j"])))
+            != primary_pair
+        ]
+        if competing_modes:
+            ep_check = ep_check.model_copy(update={"coupled_modes": competing_modes})
+
+    energy_ref_report = EnergyReferenceCheck.model_validate(
+        analyze_energy_sanity(
+            rel_gas_kcal,
+            rel_solv_kcal,
+            solvent=step.solvent,
+            solvation_mode=solv_mode,
+            fragment_count_delta=irc_sanity_report.fragment_count_delta,
+            charge_r=step.total_charge,
+            charge_ts=step.total_charge,
+            charge_p=step.total_charge,
+            mult_r=step.spin_multiplicity,
+            mult_ts=step.spin_multiplicity,
+            mult_p=step.spin_multiplicity,
+            max_abs_de_kcal=cfg.irc_max_abs_de_kcal,
+            max_step_jump_kcal=cfg.irc_max_step_jump_kcal,
+        )
+    )
+
+    irc_smoothness_report = IRCSmoothnessReport.model_validate(
+        analyze_irc_smoothness(
+            complex3d.symbols,
+            frames,
+            preferred_kcal,
+            ts_idx,
+            imag_mode_cart=imag_mode_cart,
+            is_barrierless=is_barrierless,
+        )
+    )
+
+    for diag_warn in (*energy_ref_report.warnings, *irc_smoothness_report.warnings):
+        if diag_warn and diag_warn not in warnings:
+            warnings.append(diag_warn)
+
+    is_quarantine_trigger = (
+        irc_sanity_report.no_bond_change
+        or energy_ref_report.unphysical_energy
+        or energy_ref_report.reference_mismatch
+    )
+    if not is_barrierless and is_quarantine_trigger:
+        q_reasons: list[str] = []
+        if irc_sanity_report.no_bond_change:
+            q_reasons.append("no bond change detected across IRC")
+        if energy_ref_report.unphysical_energy:
+            q_reasons.append("unphysical energy magnitude or step jump")
+        if energy_ref_report.reference_mismatch:
+            q_reasons.append("gas/solvated reference mismatch")
+        q_msg = f"Quarantine gate downgraded TS candidate: {'; '.join(q_reasons)}."
+        if q_msg not in warnings:
+            warnings.append(q_msg)
+        freq_report = freq_report.model_copy(
+            update={
+                "verified_ts": False,
+                "reason": f"{freq_report.reason} Downgraded: {'; '.join(q_reasons)}.".strip(),
+            }
+        )
+        reaction_label = UNVERIFIED_TS_LABEL
+        if irc_sanity_report.no_bond_change and ep_check.mismatch_reason is None:
+            ep_check = ep_check.model_copy(
+                update={"verified": False, "mismatch_reason": "no_bond_change"}
+            )
+
     # 9. Phase 2: Two-tier 3-point single-point refinement (R, TS, P only) + RRHO thermochemistry + confidence tier
     r_frame = np.asarray(frames[0], dtype=float)
     ts_frame = np.asarray(frames[ts_idx], dtype=float)
@@ -456,6 +562,25 @@ def run_simulation_pipeline(
     except Exception as exc:
         logger.warning("Confidence tier check failed for %s: %s", cache_key, exc)
         confidence_tier = "draft" if ((freq_report.verified_ts and ep_check.verified) or (is_barrierless and ep_check.verified)) else "unverified"
+
+    raw_validation_tier = classify_validation_tier(
+        no_bond_change=irc_sanity_report.no_bond_change,
+        unphysical_energy=energy_ref_report.unphysical_energy,
+        reference_mismatch=energy_ref_report.reference_mismatch,
+        is_smooth=irc_smoothness_report.is_smooth,
+        verified_ts=freq_report.verified_ts,
+        ep_verified=ep_check.verified,
+        is_barrierless=is_barrierless,
+        mismatch_reason=ep_check.mismatch_reason,
+        coupled_modes_count=len(ep_check.coupled_modes),
+    )
+    validation_tier = (
+        raw_validation_tier
+        if raw_validation_tier in ("clean_pass", "ambiguous_edge", "quarantine_fail")
+        else "quarantine_fail"
+    )
+    if not is_barrierless and validation_tier == "quarantine_fail":
+        confidence_tier = "unverified"
 
     # 10. Phase 3: Lightweight conformer selectivity ranking (only when beneficial on real calculators)
     selectivity_report: SelectivityReport | None = None
@@ -553,6 +678,10 @@ def run_simulation_pipeline(
         e_prod_sep_kcal=e_p_sep_kcal,
         frequency_report=freq_report,
         endpoint_check=ep_check,
+        irc_sanity=irc_sanity_report,
+        energy_reference=energy_ref_report,
+        irc_smoothness=irc_smoothness_report,
+        validation_tier=validation_tier,  # type: ignore[arg-type]
         thermo=thermo_report,
         refinement=refinement_report,
         selectivity=selectivity_report,
@@ -570,6 +699,13 @@ def run_simulation_pipeline(
             "is_barrierless": is_barrierless,
             "reaction_label": reaction_label,
             "mapped_bonds_changed": mapped_bonds_changed,
+            "validation_tier": validation_tier,
+            "mismatch_reason": ep_check.mismatch_reason,
+            "no_bond_change": irc_sanity_report.no_bond_change,
+            "unphysical_energy": energy_ref_report.unphysical_energy,
+            "reference_mismatch": energy_ref_report.reference_mismatch,
+            "solvent": step.solvent,
+            "solvation_mode": solv_mode,
         },
         compute_time_s=round(time.perf_counter() - t0, 3),
     )

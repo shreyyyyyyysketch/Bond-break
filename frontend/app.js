@@ -813,6 +813,9 @@ function onSimulationComplete(result) {
 
   const freq = result.frequency_report || {};
   const ep = result.endpoint_check || {};
+  const sanity = result.irc_sanity || {};
+  const energyRef = result.energy_reference || {};
+  const smoothness = result.irc_smoothness || null;
   const thermo = result.thermo || null;
   const ref = result.refinement || null;
   const isRefined = Boolean(ref && ref.refined && ref.refined_barrier_kcal != null);
@@ -821,18 +824,29 @@ function onSimulationComplete(result) {
     : ((ref && ref.draft_method) || result.calculator_used || '');
   const maeLabel = (ref && ref.estimated_mae_kcal) || '';
   const confidenceTier = result.confidence_tier || 'draft';
+  const validationTier = result.validation_tier || 'clean_pass';
   const isBarrierless = Boolean(result.is_barrierless);
+  const sanityFlags = [];
+  if (sanity.no_bond_change) sanityFlags.push('no_bond_change');
+  if (energyRef.unphysical_energy) sanityFlags.push('unphysical_energy');
+  if (energyRef.reference_mismatch) sanityFlags.push('reference_mismatch');
+  const isQuarantined = validationTier === 'quarantine_fail' || sanityFlags.length > 0;
   const fullLabel = result.reaction_label || (
     isBarrierless
       ? 'Barrierless / Spontaneous (No Saddle Point)'
       : (freq.verified_ts ? 'Verified TS Saddle Point' : 'Unverified TS Candidate')
   );
-  const shortLabel = isBarrierless
-    ? 'Barrierless'
-    : (freq.verified_ts ? 'Verified TS' : 'Unverified TS');
+  const shortLabel = isQuarantined
+    ? 'Quarantined'
+    : (isBarrierless
+      ? 'Barrierless'
+      : (freq.verified_ts ? 'Verified TS' : 'Unverified TS'));
 
   // Keep status line whisper-quiet on clean success; show warnings/errors when relevant
-  if (!isBarrierless && (!freq.verified_ts || !ep.verified)) {
+  if (isQuarantined) {
+    const flagTxt = sanityFlags.length ? ` (${sanityFlags.join(' · ')})` : '';
+    setStatus(`Quarantined${flagTxt} · check Technical details.`, 'error');
+  } else if (!isBarrierless && (!freq.verified_ts || !ep.verified)) {
     setStatus(`${fullLabel} · check Technical details for verification status.`, 'warn');
   } else {
     setStatus('');
@@ -847,12 +861,16 @@ function onSimulationComplete(result) {
   const badge = document.getElementById('tsClassBadge');
   const badgeDot = document.getElementById('tsClassDot');
   badge.hidden = false;
-  const titleParts = [fullLabel];
+  const titleParts = [isQuarantined ? `Quarantined${sanityFlags.length ? ` (${sanityFlags.join(', ')})` : ''}` : fullLabel];
   if (methodName) titleParts.push(maeLabel ? `${methodName} (${maeLabel})` : methodName);
   if (confidenceTier) titleParts.push(`confidence: ${confidenceTier}`);
+  if (validationTier) titleParts.push(`tier: ${validationTier}`);
   badge.title = titleParts.join(' · ');
   document.getElementById('tsClassText').textContent = shortLabel;
-  if (isBarrierless) {
+  if (isQuarantined) {
+    badge.className = 'status-pill err';
+    badgeDot.className = 'dot error';
+  } else if (isBarrierless) {
     badge.className = 'status-pill warn';
     badgeDot.className = 'dot warn';
   } else if (freq.verified_ts) {
@@ -905,9 +923,33 @@ function onSimulationComplete(result) {
     telFreq.className = 'err';
   }
 
+  const coupledModes = (Array.isArray(ep.coupled_modes) && ep.coupled_modes.length)
+    ? ep.coupled_modes
+    : (Array.isArray(sanity.coupled_modes) ? sanity.coupled_modes : []);
+  const coupledLabels = coupledModes
+    .map((m) => {
+      const label = m.label || `${m.i}-${m.j}`;
+      return m.delta_r_ang != null ? `${label} (Δr ${Number(m.delta_r_ang).toFixed(2)} Å)` : label;
+    });
+
   const telIrc = document.getElementById('telIrc');
-  telIrc.textContent = ep.verified ? 'Verified R ↔ P' : `Mismatch (${ep.backward_matches}/${ep.forward_matches})`;
-  telIrc.className = ep.verified ? 'ok' : 'warn';
+  if (ep.verified) {
+    telIrc.textContent = ep.distance_fallback_used ? 'Verified R ↔ P (cutoff)' : 'Verified R ↔ P';
+    telIrc.className = 'ok';
+  } else if (ep.mismatch_reason) {
+    telIrc.textContent = `Mismatch · ${formatMismatchReason(ep.mismatch_reason)}`;
+    telIrc.className = (ep.mismatch_reason === 'no_bond_change') ? 'err' : 'warn';
+  } else {
+    telIrc.textContent = `Mismatch (${ep.backward_matches}/${ep.forward_matches})`;
+    telIrc.className = 'warn';
+  }
+  const ircTips = [];
+  if (ep.details) ircTips.push(ep.details);
+  if (ep.bwd_edge_diff != null || ep.fwd_edge_diff != null) {
+    ircTips.push(`edge diff bwd/fwd: ${ep.bwd_edge_diff ?? 0}/${ep.fwd_edge_diff ?? 0}`);
+  }
+  if (coupledLabels.length) ircTips.push(`coupled: ${coupledLabels.join(', ')}`);
+  telIrc.title = ircTips.join(' · ');
 
   document.getElementById('telSolvent').textContent = result.solvent || 'gas';
 
@@ -997,6 +1039,53 @@ function onSimulationComplete(result) {
     telMode.textContent = '—';
     telMode.className = '';
   }
+
+  const telIrcSanity = document.getElementById('telIrcSanity');
+  if (telIrcSanity) {
+    if (sanityFlags.length) {
+      telIrcSanity.textContent = sanityFlags.join(' · ');
+      telIrcSanity.className = 'err';
+    } else if (validationTier === 'quarantine_fail') {
+      telIrcSanity.textContent = 'quarantine fail';
+      telIrcSanity.className = 'err';
+    } else if (validationTier === 'ambiguous_edge') {
+      telIrcSanity.textContent = 'ambiguous edge';
+      telIrcSanity.className = 'warn';
+    } else {
+      telIrcSanity.textContent = 'clean pass';
+      telIrcSanity.className = 'ok';
+    }
+    const sanityTips = [];
+    if (coupledLabels.length) sanityTips.push(`coupled: ${coupledLabels.join(', ')}`);
+    if (sanity.max_delta_r_ang != null) sanityTips.push(`max Δr ${Number(sanity.max_delta_r_ang).toFixed(2)} Å`);
+    if (Array.isArray(energyRef.warnings) && energyRef.warnings.length) sanityTips.push(...energyRef.warnings);
+    telIrcSanity.title = sanityTips.join(' · ');
+  }
+
+  const telSmoothness = document.getElementById('telSmoothness');
+  if (telSmoothness) {
+    if (!smoothness) {
+      telSmoothness.textContent = '—';
+      telSmoothness.className = '';
+      telSmoothness.title = '';
+    } else if (smoothness.is_smooth) {
+      telSmoothness.textContent = 'Smooth';
+      telSmoothness.className = 'ok';
+      const smTips = [];
+      if (smoothness.step_size_cv != null) smTips.push(`step CV ${Number(smoothness.step_size_cv).toFixed(2)}`);
+      if (smoothness.imag_mode_alignment != null) smTips.push(`mode align ${Number(smoothness.imag_mode_alignment).toFixed(2)}`);
+      telSmoothness.title = smTips.join(' · ');
+    } else {
+      telSmoothness.textContent = `Zig-zag (${smoothness.zigzag_frame_count || 0} frames)`;
+      telSmoothness.className = 'warn';
+      const smTips = [];
+      if (Array.isArray(smoothness.warnings) && smoothness.warnings.length) smTips.push(...smoothness.warnings);
+      if (smoothness.h_oscillation_ang != null) smTips.push(`H osc ${Number(smoothness.h_oscillation_ang).toFixed(2)} Å`);
+      if (smoothness.branch_non_monotone_steps != null) smTips.push(`non-monotone steps: ${smoothness.branch_non_monotone_steps}`);
+      telSmoothness.title = smTips.join(' · ');
+    }
+  }
+
   document.getElementById('telLane').textContent = result.lane_used.replace(/_/g, ' ');
   document.getElementById('telSolv').textContent = result.solvation_mode.replace(/_/g, ' ');
   document.getElementById('telAam').textContent = `${result.mapping_method || 'n/a'} (${Math.round((result.mapping_confidence || 0) * 100)}%)`;
@@ -1667,7 +1756,7 @@ async function askGroq() {
   chatHistory.push({ role: 'user', content: q });
 
   const ctx = activeResult
-    ? `Reaction: ${activeResult.reaction_name}. Label: ${activeResult.reaction_label}. Barrierless: ${activeResult.is_barrierless}. Solvent: ${activeResult.solvent} (${activeResult.solvation_mode}). Lane: ${activeResult.lane_used}. Barrier: ${activeResult.barrier_kcal} kcal/mol. dE: ${activeResult.reaction_energy_kcal} kcal/mol. Imaginary freq: ${activeResult.frequency_report?.primary_imaginary_cm1} cm^-1. Endpoints verified: ${activeResult.endpoint_check?.verified}.`
+    ? `Reaction: ${activeResult.reaction_name}. Label: ${activeResult.reaction_label}. Barrierless: ${activeResult.is_barrierless}. Solvent: ${activeResult.solvent} (${activeResult.solvation_mode}). Lane: ${activeResult.lane_used}. Barrier: ${activeResult.barrier_kcal} kcal/mol. dE: ${activeResult.reaction_energy_kcal} kcal/mol. Imaginary freq: ${activeResult.frequency_report?.primary_imaginary_cm1} cm^-1. Endpoints verified: ${activeResult.endpoint_check?.verified}. Validation tier: ${activeResult.validation_tier || 'clean_pass'}. Mismatch reason: ${activeResult.endpoint_check?.mismatch_reason || 'none'}. no_bond_change: ${Boolean(activeResult.irc_sanity?.no_bond_change)}. unphysical_energy: ${Boolean(activeResult.energy_reference?.unphysical_energy)}. reference_mismatch: ${Boolean(activeResult.energy_reference?.reference_mismatch)}.`
     : '';
 
   try {
@@ -1722,6 +1811,19 @@ function formatRateConstant(k) {
   const val = Number(k);
   if (val === 0) return '0 s⁻¹';
   return `${val.toExponential(1).replace('e+', 'e')} s⁻¹`;
+}
+
+function formatMismatchReason(reason) {
+  const map = {
+    endpoint_graph_mismatch: 'basin mismatch',
+    valence_perception_ambiguity: 'valence/H ambiguity',
+    premature_irc_stop: 'premature IRC stop',
+    competing_edge_stretch: 'competing edge stretch',
+    solvent_shift: 'solvent shift',
+    no_bond_change: 'no bond change',
+  };
+  if (!reason) return '';
+  return map[reason] || String(reason).replace(/_/g, ' ');
 }
 
 function escapeHtml(str) {

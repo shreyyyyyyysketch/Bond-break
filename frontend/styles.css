@@ -953,6 +953,9 @@ input[type="range"].precision-scrubber::-moz-range-thumb {
 .tel-row dd.ok { color: var(--accent); }
 .tel-row dd.warn { color: var(--warn); }
 .tel-row dd.err { color: var(--danger); }
+#telIrc, #telIrcSanity, #telSmoothness {
+  overflow-wrap: break-word;
+}
 
 .details-drawer summary {
   list-style: none;
@@ -1158,4 +1161,6 @@ input[type="range"].precision-scrubber::-moz-range-thumb {
   .command-bar .btn-primary { margin-left: auto; }
   .viewport-wrap { height: 330px; }
   .kpi-value { font-size: 25px; }
+  .tel-row { gap: 8px; }
+  .tel-row dd { font-size: 11px; }
 }

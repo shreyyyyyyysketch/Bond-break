@@ -9,7 +9,7 @@ Thresholds against R = r_i + r_j (Alvarez 2008 covalent radii in Å):
 from __future__ import annotations
 
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from backend.api.schemas import BondRecord
 
@@ -205,7 +205,15 @@ def smooth_trajectory_spline(
     *,
     target_frames: int = 41,
 ) -> tuple[list[np.ndarray], list[float], list[float], list[float], int]:
-    """Cubic-spline upsample trajectory while preserving exact endpoints and exact TS index."""
+    """Smoothly upsample trajectory while preserving exact endpoints and exact TS index.
+
+    Uses monotone-preserving `PchipInterpolator` for energies and arc length to eliminate
+    cubic-spline ringing/overshoot across stepped IRC jumps. For Cartesian coordinates,
+    checks whether natural `CubicSpline` overshoots the raw coordinate bounding box or
+    maximum raw step jump by > 1.5x; if so, falls back to `PchipInterpolator` (and
+    piecewise linear interpolation if step jumps still exceed 1.5x) to prevent zig-zag
+    amplification.
+    """
     n_raw = len(frames)
     if n_raw < 4 or n_raw >= target_frames:
         return frames, energies_gas_ev, energies_solv_ev, arc_length, ts_frame_index
@@ -227,18 +235,46 @@ def smooth_trajectory_spline(
 
     arr = np.stack(frames, axis=0)  # (n_raw, N, 3)
     flat = arr.reshape(n_raw, -1)
+
     cs_coords = CubicSpline(t_raw, flat, bc_type="natural")
     smooth_flat = cs_coords(t_new)
+
+    raw_min = np.min(flat, axis=0)
+    raw_max = np.max(flat, axis=0)
+    raw_span = np.maximum(raw_max - raw_min, 1e-6)
+    smooth_min = np.min(smooth_flat, axis=0)
+    smooth_max = np.max(smooth_flat, axis=0)
+    smooth_span = smooth_max - smooth_min
+    bbox_overshoot = bool(np.any((smooth_span > 1.5 * raw_span) & (smooth_span > 1e-3)))
+
+    raw_step_norms = np.linalg.norm(np.diff(arr, axis=0), axis=(1, 2))
+    raw_max_step = max(float(np.max(raw_step_norms)), 1e-6)
+    smooth_arr = smooth_flat.reshape(len(t_new), arr.shape[1], 3)
+    smooth_max_step = float(np.max(np.linalg.norm(np.diff(smooth_arr, axis=0), axis=(1, 2))))
+    step_overshoot = smooth_max_step > 1.5 * raw_max_step
+
+    if bbox_overshoot or step_overshoot:
+        pchip_coords = PchipInterpolator(t_raw, flat, axis=0)
+        pchip_flat = pchip_coords(t_new)
+        pchip_arr = pchip_flat.reshape(len(t_new), arr.shape[1], 3)
+        pchip_max_step = float(np.max(np.linalg.norm(np.diff(pchip_arr, axis=0), axis=(1, 2))))
+        if pchip_max_step <= 1.5 * raw_max_step:
+            smooth_flat = pchip_flat
+        else:
+            smooth_flat = np.column_stack(
+                [np.interp(t_new, t_raw, flat[:, col]) for col in range(flat.shape[1])]
+            )
+
     smooth_frames = [smooth_flat[k].reshape(arr.shape[1], 3) for k in range(len(t_new))]
 
-    cs_gas = CubicSpline(t_raw, np.asarray(energies_gas_ev, dtype=float), bc_type="natural")
-    cs_solv = CubicSpline(t_raw, np.asarray(energies_solv_ev, dtype=float), bc_type="natural")
-    cs_arc = CubicSpline(t_raw, np.asarray(arc_length, dtype=float), bc_type="natural")
+    pchip_gas = PchipInterpolator(t_raw, np.asarray(energies_gas_ev, dtype=float))
+    pchip_solv = PchipInterpolator(t_raw, np.asarray(energies_solv_ev, dtype=float))
+    pchip_arc = PchipInterpolator(t_raw, np.asarray(arc_length, dtype=float))
 
     return (
         smooth_frames,
-        [float(x) for x in cs_gas(t_new)],
-        [float(x) for x in cs_solv(t_new)],
-        [float(x) for x in cs_arc(t_new)],
+        [float(x) for x in pchip_gas(t_new)],
+        [float(x) for x in pchip_solv(t_new)],
+        [float(x) for x in pchip_arc(t_new)],
         new_ts_idx,
     )

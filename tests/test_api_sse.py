@@ -237,3 +237,75 @@ def test_chat_endpoint_offline_fallback():
     assert r.status_code == 200
     assert r.json()["source"] == "builtin_fallback"
     assert len(r.json()["reply"]) > 10
+
+
+def test_solvent_and_card_metadata_propagation():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+
+    cases = [
+        {
+            "name": "Oxirane gas",
+            "payload": {
+                "reaction": "Oxirane isomerization gas",
+                "reactant_smiles": "C1CO1",
+                "product_smiles": "CC=O",
+                "total_charge": 0,
+                "spin_multiplicity": 1,
+                "solvent": "gas",
+                "is_ionic": False,
+            },
+            "expected_solvent": "gas",
+            "expected_mode": "gas_only",
+        },
+        {
+            "name": "SN2 water",
+            "payload": {
+                "reaction": "SN2 bromomethane water",
+                "reactant_smiles": "CBr.[OH-]",
+                "product_smiles": "CO.[Br-]",
+                "total_charge": -1,
+                "spin_multiplicity": 1,
+                "solvent": "water",
+                "is_ionic": True,
+            },
+            "expected_solvent": "water",
+            "expected_mode": "delta_solvation",
+        },
+    ]
+
+    for case in cases:
+        r = client.post("/api/simulate", json=case["payload"])
+        assert r.status_code == 202, case["name"]
+        accepted = r.json()
+        job_id = accepted["job_id"]
+        cache_key = accepted["cache_key"]
+
+        poll = client.get(f"/api/jobs/{job_id}")
+        assert poll.status_code == 200
+        res = poll.json()["result"]
+        assert res["solvent"] == case["expected_solvent"]
+        assert res["solvation_mode"] == case["expected_mode"]
+        assert res["energy_reference"] is not None
+        assert res["energy_reference"]["solvent"] == case["expected_solvent"]
+        assert res["energy_reference"]["solvation_mode"] == case["expected_mode"]
+        assert res["energy_reference"]["reference_mismatch"] is False
+        assert res["irc_sanity"] is not None
+        assert res["irc_smoothness"] is not None
+        assert res["validation_tier"] in ("clean_pass", "ambiguous_edge", "quarantine_fail")
+        assert "mismatch_reason" in res["endpoint_check"]
+        assert res["parsed"]["solvent"] == case["expected_solvent"]
+        assert res["parsed"]["solvation_mode"] == case["expected_mode"]
+        assert res["parsed"]["validation_tier"] == res["validation_tier"]
+
+        card_res = client.get(f"/api/reactions/{cache_key}/card")
+        assert card_res.status_code == 200
+        card = card_res.json()
+        assert card["solvent"] == case["expected_solvent"]
+        assert card["solvation_mode"] == case["expected_mode"]
+        assert card["validation_tier"] == res["validation_tier"]
+        assert card["mismatch_reason"] == res["endpoint_check"]["mismatch_reason"]
+        assert card["no_bond_change"] == res["irc_sanity"]["no_bond_change"]
+        assert card["unphysical_energy"] == res["energy_reference"]["unphysical_energy"]
+        assert card["reference_mismatch"] == res["energy_reference"]["reference_mismatch"]
+

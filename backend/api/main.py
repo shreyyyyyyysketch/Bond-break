@@ -362,6 +362,9 @@ def create_app(
             )
         thermo = cached.get("thermo") if isinstance(cached.get("thermo"), dict) else {}
         refinement = cached.get("refinement") if isinstance(cached.get("refinement"), dict) else {}
+        ep = cached.get("endpoint_check") if isinstance(cached.get("endpoint_check"), dict) else {}
+        sanity = cached.get("irc_sanity") if isinstance(cached.get("irc_sanity"), dict) else {}
+        energy_ref = cached.get("energy_reference") if isinstance(cached.get("energy_reference"), dict) else {}
         method = (
             refinement.get("refined_method")
             if refinement.get("refined") and refinement.get("refined_method")
@@ -372,10 +375,16 @@ def create_app(
             "reaction_name": cached.get("reaction_name", ""),
             "reaction_label": cached.get("reaction_label", ""),
             "solvent": cached.get("solvent", "gas"),
+            "solvation_mode": cached.get("solvation_mode", "gas_only"),
             "barrier_kcal": cached.get("barrier_kcal"),
             "delta_g_ddagger_kcal": thermo.get("delta_g_ddagger_kcal"),
             "half_life_label": thermo.get("half_life_label", ""),
             "confidence_tier": cached.get("confidence_tier", "unverified"),
+            "validation_tier": cached.get("validation_tier", "clean_pass"),
+            "mismatch_reason": ep.get("mismatch_reason"),
+            "no_bond_change": bool(sanity.get("no_bond_change", False)),
+            "unphysical_energy": bool(energy_ref.get("unphysical_energy", False)),
+            "reference_mismatch": bool(energy_ref.get("reference_mismatch", False)),
             "estimated_mae_kcal": refinement.get("estimated_mae_kcal", ""),
             "method": method,
             "is_barrierless": bool(cached.get("is_barrierless", False)),
