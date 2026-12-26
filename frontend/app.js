@@ -1,4 +1,4 @@
-/* BondBreak v6.1 — Reaction Studio Frontend Controller
+/* BondBreak — Reaction Studio Frontend Controller
  * - Warm editorial parchment studio + Rowan-inspired crisp 3Dmol.js rendering
  * - Real SSE progress streaming with Last-Event-ID resume & polling fallback (NO fake timers)
  * - GPU waiting room UI ("Position #X in GPU queue...")
@@ -42,32 +42,32 @@ function updatePerfProfile() {
 
 // ── Rowan-Inspired CPK Palette & Radii ────────────────────────────────────────
 const ELEMENT_STYLE = {
-  H:  { color: '#f1f3f5', radius: 0.20, vdw: 1.05 },
+  H:  { color: '#f3ede0', radius: 0.20, vdw: 1.05 },
   B:  { color: '#e29898', radius: 0.34, vdw: 1.60 },
-  C:  { color: '#7d828a', radius: 0.33, vdw: 1.52 },
-  N:  { color: '#4c73dc', radius: 0.32, vdw: 1.40 },
-  O:  { color: '#dc3545', radius: 0.31, vdw: 1.36 },
-  F:  { color: '#65b836', radius: 0.27, vdw: 1.30 },
-  Si: { color: '#c49b3a', radius: 0.41, vdw: 1.75 },
-  P:  { color: '#df7620', radius: 0.37, vdw: 1.62 },
-  S:  { color: '#d4a626', radius: 0.37, vdw: 1.62 },
-  Cl: { color: '#3b9b49', radius: 0.36, vdw: 1.56 },
-  Br: { color: '#a6452c', radius: 0.40, vdw: 1.66 },
-  I:  { color: '#7b4ca8', radius: 0.44, vdw: 1.76 },
-  Na: { color: '#7c5cdb', radius: 0.44, vdw: 1.85 },
-  K:  { color: '#6f42c1', radius: 0.48, vdw: 2.00 },
-  Ca: { color: '#3b9b49', radius: 0.46, vdw: 1.90 },
-  Fe: { color: '#cf6a2a', radius: 0.44, vdw: 1.80 },
-  Cu: { color: '#c27a34', radius: 0.42, vdw: 1.72 },
-  Zn: { color: '#6f7b8a', radius: 0.42, vdw: 1.72 },
-  default: { color: '#a9b0ba', radius: 0.34, vdw: 1.50 },
+  C:  { color: '#9a9285', radius: 0.33, vdw: 1.52 },
+  N:  { color: '#5c84ea', radius: 0.32, vdw: 1.40 },
+  O:  { color: '#e05248', radius: 0.31, vdw: 1.36 },
+  F:  { color: '#6cc949', radius: 0.27, vdw: 1.30 },
+  Si: { color: '#d2ae60', radius: 0.41, vdw: 1.75 },
+  P:  { color: '#ea8630', radius: 0.37, vdw: 1.62 },
+  S:  { color: '#e0b83a', radius: 0.37, vdw: 1.62 },
+  Cl: { color: '#4cb55c', radius: 0.36, vdw: 1.56 },
+  Br: { color: '#c4583b', radius: 0.40, vdw: 1.66 },
+  I:  { color: '#9869c9', radius: 0.44, vdw: 1.76 },
+  Na: { color: '#8f72e8', radius: 0.44, vdw: 1.85 },
+  K:  { color: '#8558d6', radius: 0.48, vdw: 2.00 },
+  Ca: { color: '#4cb55c', radius: 0.46, vdw: 1.90 },
+  Fe: { color: '#e07b3a', radius: 0.44, vdw: 1.80 },
+  Cu: { color: '#d28a44', radius: 0.42, vdw: 1.72 },
+  Zn: { color: '#8b97a6', radius: 0.42, vdw: 1.72 },
+  default: { color: '#b8afa0', radius: 0.34, vdw: 1.50 },
 };
 
-const SOLID_BOND_COLOR = '#2f333a';
-const FORMING_COLOR = '#2d6a4f';
-const BREAKING_COLOR = '#b9382c';
-const PARTIAL_COLOR = '#b45309';
-const VIEWPORT_BG = '#faf8f4';
+const SOLID_BOND_COLOR = '#a39b8d';
+const FORMING_COLOR = '#7fa088';
+const BREAKING_COLOR = '#b33b2e';
+const PARTIAL_COLOR = '#5f7382';
+const VIEWPORT_BG = '#141210';
 
 const RENDER_MODES = [
   { key: 'ball_stick', label: 'Ball & Stick' },
@@ -140,12 +140,13 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Popover helper (Export, Options, Style)
+  // Popover helper (Recent, Export, Options, Style)
   const popovers = [
+    { btn: document.getElementById('recentMenuBtn'), menu: document.getElementById('recentDropdown') },
     { btn: document.getElementById('exportMenuBtn'), menu: document.getElementById('exportDropdown') },
     { btn: document.getElementById('optionsMenuBtn'), menu: document.getElementById('optionsMenu') },
     { btn: document.getElementById('styleMenuBtn'), menu: document.getElementById('stylePopover') },
-  ];
+  ].filter((p) => p.btn && p.menu);
   const closeAllPopovers = (exceptMenu = null) => {
     popovers.forEach(({ btn, menu }) => {
       if (menu !== exceptMenu && !menu.hidden) {
@@ -309,10 +310,37 @@ window.addEventListener('DOMContentLoaded', () => {
 
   initViewer();
   fetchHealth();
+  renderRecentMenu();
+
+  const recentBtn = document.getElementById('recentMenuBtn');
+  if (recentBtn) {
+    recentBtn.addEventListener('click', () => renderRecentMenu());
+  }
+
+  const compareSel = document.getElementById('compareSolventSelect');
+  if (compareSel) {
+    compareSel.addEventListener('change', () => {
+      runSolventCompare(compareSel.value);
+    });
+  }
 
   const shareMatch = location.pathname.match(/^\/r\/([a-f0-9]{16,64})$/i);
   if (shareMatch) {
     loadSharedReaction(shareMatch[1]);
+  } else {
+    const params = new URLSearchParams(location.search);
+    const presetRxn = params.get('preset');
+    const presetSolvent = params.get('solvent');
+    if (presetRxn) {
+      document.getElementById('rxnInput').value = presetRxn;
+      if (presetSolvent) {
+        const sSel = document.getElementById('solventSelect');
+        if ([...sSel.options].some((o) => o.value === presetSolvent)) {
+          sSel.value = presetSolvent;
+        }
+      }
+      handleSimulate();
+    }
   }
 });
 
@@ -805,6 +833,12 @@ function onSimulationComplete(result) {
   cameraInitialized = false;
   frameIndex = 0;
   activeBondPairs = detectDynamicBondPairs(result);
+  compareOverlay = null;
+  const cmpSel = document.getElementById('compareSolventSelect');
+  if (cmpSel) cmpSel.value = '';
+  const cmpDelta = document.getElementById('compareDeltaLabel');
+  if (cmpDelta) { cmpDelta.textContent = ''; cmpDelta.hidden = true; }
+  saveRecentRun(result);
 
   if (elapsedTimer) {
     clearInterval(elapsedTimer);
@@ -1434,7 +1468,8 @@ function buildLegend(symbols) {
 function drawEnergyProfileSVG(result) {
   const gas = result.energies_gas_kcal || [];
   const solv = result.energies_solvated_kcal || gas;
-  const all = gas.concat(solv);
+  const cmp = (compareOverlay && Array.isArray(compareOverlay.energies)) ? compareOverlay.energies : [];
+  const all = gas.concat(solv, cmp);
   if (!all.length) return;
 
   const rawMin = Math.min(...all);
@@ -1483,6 +1518,16 @@ function drawEnergyProfileSVG(result) {
   const buildPath = (arr) => arr.map((e, i) => `${i === 0 ? 'M' : 'L'}${ex(i, arr.length).toFixed(1)},${ey(e).toFixed(1)}`).join(' ');
   document.getElementById('gasCurvePath').setAttribute('d', gas.length > 1 ? buildPath(gas) : '');
   document.getElementById('solvCurvePath').setAttribute('d', solv.length > 1 ? buildPath(solv) : '');
+  const cmpPath = document.getElementById('compareCurvePath');
+  if (cmpPath) {
+    if (cmp.length > 1) {
+      cmpPath.setAttribute('d', buildPath(cmp));
+      cmpPath.removeAttribute('hidden');
+    } else {
+      cmpPath.setAttribute('d', '');
+      cmpPath.setAttribute('hidden', '');
+    }
+  }
 
   const tsDot = document.getElementById('chartTsDot');
   if (!result.is_barrierless && solv.length > 1) {
@@ -1830,4 +1875,107 @@ function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (m) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]
   ));
+}
+
+// ── Local Simulation History (localStorage, no login) ─────────────────────────
+const RECENT_KEY = 'bb_recent_runs_v1';
+let compareOverlay = null;
+
+function saveRecentRun(result) {
+  if (!result || !result.cache_key) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    const items = Array.isArray(raw) ? raw.filter((it) => it && it.cache_key !== result.cache_key) : [];
+    items.unshift({
+      cache_key: result.cache_key,
+      name: result.reaction_name || `${result.canonical_reactant_smiles} >> ${result.canonical_product_smiles}`,
+      solvent: result.solvent || 'gas',
+      barrier_kcal: result.barrier_kcal,
+      is_barrierless: Boolean(result.is_barrierless),
+      validation_tier: result.validation_tier || 'clean_pass',
+      ts: Date.now(),
+    });
+    localStorage.setItem(RECENT_KEY, JSON.stringify(items.slice(0, 12)));
+  } catch (_) {}
+}
+
+function renderRecentMenu() {
+  const listEl = document.getElementById('recentList');
+  if (!listEl) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    const items = Array.isArray(raw) ? raw : [];
+    if (!items.length) {
+      listEl.innerHTML = '<div class="subtle" style="padding:8px 10px;font-size:11.5px;">No recent runs yet.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map((it) => {
+      const eaTxt = it.is_barrierless ? 'Barrierless' : (it.barrier_kcal != null ? `Eₐ ${Number(it.barrier_kcal).toFixed(1)}` : '');
+      const sub = [it.solvent || 'gas', eaTxt].filter(Boolean).join(' · ');
+      return `<a class="recent-item" href="/r/${encodeURIComponent(it.cache_key)}">
+        <span>${escapeHtml(String(it.name || '').slice(0, 40))}</span>
+        <span class="recent-item-sub">${escapeHtml(sub)}</span>
+      </a>`;
+    }).join('');
+  } catch (_) {}
+}
+
+// ── Solvent Compare Overlay ───────────────────────────────────────────────────
+async function runSolventCompare(targetSolvent) {
+  const deltaEl = document.getElementById('compareDeltaLabel');
+  if (!targetSolvent || !activeResult) {
+    compareOverlay = null;
+    if (deltaEl) { deltaEl.textContent = ''; deltaEl.hidden = true; }
+    if (activeResult) drawEnergyProfileSVG(activeResult);
+    return;
+  }
+  if (targetSolvent === activeResult.solvent) {
+    compareOverlay = null;
+    if (deltaEl) { deltaEl.textContent = 'Same solvent'; deltaEl.hidden = false; }
+    drawEnergyProfileSVG(activeResult);
+    return;
+  }
+  if (deltaEl) { deltaEl.textContent = `Running ${targetSolvent}…`; deltaEl.hidden = false; }
+  try {
+    const payload = {
+      reactant_smiles: activeResult.canonical_reactant_smiles,
+      product_smiles: activeResult.canonical_product_smiles,
+      total_charge: activeResult.total_charge ?? 0,
+      spin_multiplicity: activeResult.spin_multiplicity ?? 1,
+      solvent: targetSolvent,
+      is_ionic: Boolean(activeResult.is_ionic),
+    };
+    const res = await fetch(`${API_BASE}/api/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeParseJson(res);
+    let cmpRes = null;
+    if (res.status === 200) {
+      cmpRes = data.result || data;
+    } else if (res.status === 202 && data.job_id) {
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const pr = await fetch(`${API_BASE}/api/jobs/${encodeURIComponent(data.job_id)}`);
+        const pj = await safeParseJson(pr);
+        if (pj.status === 'completed' && pj.result) { cmpRes = pj.result; break; }
+        if (pj.status === 'failed') throw new Error(pj.error || 'Comparison failed');
+      }
+    } else {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    if (!cmpRes) throw new Error('Timed out');
+    const energies = (cmpRes.solvent === 'gas' ? cmpRes.energies_gas_kcal : cmpRes.energies_solvated_kcal) || cmpRes.energies_gas_kcal || [];
+    compareOverlay = { solvent: targetSolvent, energies, barrier_kcal: cmpRes.barrier_kcal };
+    const ddEa = Number(cmpRes.barrier_kcal ?? 0) - Number(activeResult.barrier_kcal ?? 0);
+    if (deltaEl) {
+      deltaEl.textContent = `ΔEₐ ${ddEa >= 0 ? '+' : ''}${ddEa.toFixed(1)} vs ${activeResult.solvent}`;
+      deltaEl.hidden = false;
+    }
+    drawEnergyProfileSVG(activeResult);
+  } catch (err) {
+    compareOverlay = null;
+    if (deltaEl) { deltaEl.textContent = `Compare error`; deltaEl.title = err.message; deltaEl.hidden = false; }
+  }
 }

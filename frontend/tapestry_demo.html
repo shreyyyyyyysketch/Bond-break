@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Death of Socrates — Woven Tapestry · BondBreak</title>
+  <meta name="description" content="Jacques-Louis David's 1787 The Death of Socrates physically weaving thread by thread across a horizontal linen tapestry." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0d0b09;
+      --ivory: #efe6d2;
+      --ivory-dim: rgba(239, 230, 210, 0.68);
+      --gold: #c8a252;
+      --gold-dim: rgba(200, 162, 82, 0.35);
+      --display: 'Cinzel', Georgia, serif;
+      --serif: 'Instrument Serif', Georgia, serif;
+      --mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      background: var(--bg);
+      color: var(--ivory);
+      overflow-x: clip;
+      font-family: var(--serif);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Normal effortless VERTICAL scroll track — zero sideways scroll hijacking! */
+    .scroll-track {
+      position: relative;
+      height: 520vh;
+    }
+
+    /* Fixed full-screen cinema stage (YouTube-style letterboxed horizontal frame) */
+    .cinema-stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0;
+      background: radial-gradient(ellipse 85% 75% at 50% 50%, #1a1510 0%, #0b0907 82%);
+      z-index: 1;
+    }
+
+    /* Top cinema margin bar (always dark background -> always razor-legible!) */
+    .bar-top {
+      width: 100%;
+      height: 52px;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    .bar-top a {
+      text-decoration: none;
+      color: var(--ivory-dim);
+      font-family: var(--display);
+      font-size: 12px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      transition: color 180ms ease;
+      white-space: nowrap;
+    }
+    .bar-top a:hover { color: var(--gold); }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .brand-dot {
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 8px rgba(200, 162, 82, 0.75);
+    }
+
+    /* Center widescreen horizontal video-like tapestry frame (1.511:1 ALWAYS fully visible!) */
+    .frame-shell {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 12px;
+    }
+
+    .tapestry-frame {
+      position: relative;
+      width: min(100%, calc((100vh - 122px) * 1.5113));
+      aspect-ratio: 1800 / 1191;
+      background: #14100c;
+      box-shadow:
+        0 26px 80px rgba(0, 0, 0, 0.72),
+        0 0 0 1px rgba(200, 162, 82, 0.16);
+      overflow: hidden;
+    }
+
+    canvas#weaveCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Quiet opening title centered over blank linen inside the horizontal frame */
+    .opening-plate {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .opening-kicker {
+      font-family: var(--mono);
+      font-size: clamp(8.5px, 1.3vw, 10.5px);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #544530;
+      margin-bottom: 6px;
+    }
+    .opening-title {
+      font-family: var(--serif);
+      font-size: clamp(26px, 5.2vw, 66px);
+      font-weight: 400;
+      line-height: 0.98;
+      color: #201811;
+      letter-spacing: -0.015em;
+    }
+    .opening-title em { font-style: italic; color: #7a261c; }
+    .opening-cue {
+      font-family: var(--mono);
+      font-size: clamp(8.5px, 1.2vw, 10px);
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: #5c4b34;
+      margin-top: 12px;
+      animation: bounceCue 2.2s ease-in-out infinite;
+    }
+    @keyframes bounceCue {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(4px); }
+    }
+
+    /* Bottom cinema margin bar (YouTube-style sleek control & progress strip) */
+    .bar-bottom {
+      width: 100%;
+      min-height: 66px;
+      padding: 10px 24px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .progress-track {
+      width: min(760px, 100%);
+      height: 2px;
+      background: rgba(239, 230, 210, 0.16);
+      position: relative;
+      cursor: pointer;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #8f2922 0%, #c8a252 72%, #f0deb0 100%);
+    }
+
+    .controls-row {
+      width: min(760px, 100%);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ivory-dim);
+    }
+    .controls-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .stage-label {
+      color: var(--ivory);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .controls-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .pct-label {
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+      min-width: 34px;
+      text-align: right;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      border: 1px solid var(--gold-dim);
+      color: var(--ivory-dim);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 4px 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 160ms ease;
+    }
+    .ctrl-btn:hover {
+      border-color: var(--gold);
+      color: var(--gold);
+      background: rgba(200, 162, 82, 0.1);
+    }
+
+    .mobile-hint {
+      display: none;
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 13.5px;
+      color: rgba(239, 230, 210, 0.56);
+      margin-top: 12px;
+      text-align: center;
+    }
+
+    .loading-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      color: var(--gold);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      transition: opacity 400ms ease;
+    }
+    .loading-veil.done { opacity: 0; pointer-events: none; }
+
+    /* Portrait phones / narrow screens: rotated 90° clockwise vertical tapestry filling screen width! */
+    @media (orientation: portrait) {
+      .bar-top { height: 48px; padding: 0 16px; }
+      .bar-top a { font-size: 10.5px; letter-spacing: 0.12em; }
+      .frame-shell { flex-direction: column; padding: 0; }
+      .tapestry-frame {
+        width: min(100%, calc((100vh - 118px) * 0.6617));
+        width: min(100%, calc((100dvh - 118px) * 0.6617));
+        max-height: calc(100vh - 118px);
+        max-height: calc(100dvh - 118px);
+        aspect-ratio: 1191 / 1800;
+        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.78);
+      }
+      .opening-title { font-size: clamp(28px, 8vw, 48px); }
+      .mobile-hint { display: none; }
+      .bar-bottom { padding: 8px 16px 14px; }
+      .controls-row { font-size: 9px; letter-spacing: 0.08em; }
+    }
+    html.is-portrait:not(.is-fullscreen) .bar-top { height: 48px; padding: 0 16px; }
+    html.is-portrait:not(.is-fullscreen) .bar-top a { font-size: 10.5px; letter-spacing: 0.12em; }
+    html.is-portrait:not(.is-fullscreen) .frame-shell { flex-direction: column; padding: 0; }
+    html.is-portrait:not(.is-fullscreen) .tapestry-frame {
+      width: min(100%, calc((100vh - 118px) * 0.6617));
+      width: min(100%, calc((100dvh - 118px) * 0.6617));
+      max-height: calc(100vh - 118px);
+      max-height: calc(100dvh - 118px);
+      aspect-ratio: 1191 / 1800;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.78);
+    }
+    html.is-portrait:not(.is-fullscreen) .opening-title { font-size: clamp(28px, 8vw, 48px); }
+    html.is-portrait:not(.is-fullscreen) .mobile-hint { display: none; }
+    html.is-portrait:not(.is-fullscreen) .bar-bottom { padding: 8px 16px 14px; }
+    html.is-portrait:not(.is-fullscreen) .controls-row { font-size: 9px; letter-spacing: 0.08em; }
+
+    /* Fullscreen landscape immersion */
+    :fullscreen .bar-top { opacity: 0; pointer-events: none; position: fixed; top: 0; }
+    :fullscreen .tapestry-frame {
+      width: min(100vw, calc(100vh * 1.5113));
+      max-height: 100vh;
+      aspect-ratio: 1800 / 1191;
+      box-shadow: none;
+    }
+    :fullscreen .bar-bottom {
+      position: fixed;
+      bottom: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.65), transparent);
+    }
+  </style>
+</head>
+<body>
+  <div id="loadingVeil" class="loading-veil">Stringing the loom…</div>
+
+  <!-- Vertical scroll track driving 0% -> 100% weaving -->
+  <div id="scrollTrack" class="scroll-track"></div>
+
+  <!-- Fixed full-screen YouTube-style cinema frame -->
+  <div id="cinemaStage" class="cinema-stage">
+    <header class="bar-top">
+      <a href="/" class="brand">
+        <span class="brand-dot"></span>
+        <span>BondBreak</span>
+      </a>
+      <a href="/studio">Open Studio →</a>
+    </header>
+
+    <div class="frame-shell">
+      <div id="tapestryFrame" class="tapestry-frame">
+        <canvas id="weaveCanvas" aria-label="Horizontal woven tapestry of The Death of Socrates"></canvas>
+        <div id="openingPlate" class="opening-plate" aria-hidden="true">
+          <div class="opening-kicker">Jacques-Louis David · 1787</div>
+          <h1 class="opening-title">The Death of <em>Socrates</em></h1>
+          <div class="opening-cue">Scroll down to weave ↓</div>
+        </div>
+      </div>
+      <div id="mobileHint" class="mobile-hint">Scroll down to weave · tap Fullscreen for landscape</div>
+    </div>
+
+    <footer class="bar-bottom">
+      <div id="progressTrack" class="progress-track" title="Tap to jump along weave">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+      <div class="controls-row">
+        <div class="controls-left">
+          <span id="stageLabel" class="stage-label">Blank Aged Linen</span>
+        </div>
+        <div class="controls-right">
+          <button id="replayBtn" class="ctrl-btn" type="button" hidden>Replay</button>
+          <span id="pctLabel" class="pct-label">0%</span>
+          <button id="fsBtn" class="ctrl-btn" type="button" title="Toggle fullscreen landscape">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+            <span id="fsLabel">Full</span>
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const track = document.getElementById('scrollTrack');
+      const cinemaStage = document.getElementById('cinemaStage');
+      const canvas = document.getElementById('weaveCanvas');
+      const openingPlate = document.getElementById('openingPlate');
+      const stageLabel = document.getElementById('stageLabel');
+      const pctLabel = document.getElementById('pctLabel');
+      const progressFill = document.getElementById('progressFill');
+      const progressTrack = document.getElementById('progressTrack');
+      const replayBtn = document.getElementById('replayBtn');
+      const fsBtn = document.getElementById('fsBtn');
+      const fsLabel = document.getElementById('fsLabel');
+      const mobileHint = document.getElementById('mobileHint');
+      const loadingVeil = document.getElementById('loadingVeil');
+
+      // ── Vertical Scroll + Reversible Scrubbing Until 100% Completion Lock ──────
+      let targetP = 0;
+      let curP = 0;
+      let displayP = 0;        // Bidirectional in between; locked at 1.0 once completed!
+      let completed = false;
+
+      function clamp(v, lo = 0, hi = 1) { return v < lo ? lo : (v > hi ? hi : v); }
+
+      function computeScrollProgress() {
+        const maxS = Math.max(1, track.offsetHeight - window.innerHeight);
+        return clamp(window.scrollY / maxS, 0, 1);
+      }
+
+      window.addEventListener('scroll', () => {
+        targetP = computeScrollProgress();
+      }, { passive: true });
+
+      // Clickable YouTube-style progress bar jump
+      progressTrack.addEventListener('click', (e) => {
+        const rect = progressTrack.getBoundingClientRect();
+        const frac = clamp((e.clientX - rect.left) / Math.max(rect.width, 1), 0, 1);
+        const maxS = Math.max(1, track.offsetHeight - window.innerHeight);
+        window.scrollTo({ top: frac * maxS, behavior: 'smooth' });
+      });
+
+      // Replay only after completion
+      replayBtn.addEventListener('click', () => {
+        completed = false;
+        displayP = 0;
+        targetP = 0;
+        curP = 0;
+        replayBtn.hidden = true;
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
+
+      // YouTube-style Fullscreen + automatic landscape orientation lock on mobile
+      fsBtn.addEventListener('click', async () => {
+        try {
+          if (!document.fullscreenElement) {
+            await (cinemaStage.requestFullscreen ? cinemaStage.requestFullscreen() : canvas.webkitRequestFullscreen?.());
+            if (screen.orientation && screen.orientation.lock) {
+              screen.orientation.lock('landscape').catch(() => {});
+            }
+          } else {
+            await document.exitFullscreen();
+            if (screen.orientation && screen.orientation.unlock) {
+              screen.orientation.unlock();
+            }
+          }
+        } catch (_) {}
+      });
+      document.addEventListener('fullscreenchange', () => {
+        fsLabel.textContent = document.fullscreenElement ? 'Exit' : 'Full';
+        resizeCanvas();
+      });
+
+      // ── Load 4 Pre-Compiled Bayeux / House of the Dragon Tapestry Textures ─────
+      const urls = {
+        linen: '/static/assets/socrates_linen_v5.webp?v=5',
+        woven: '/static/assets/socrates_bayeux_v5.webp?v=5',
+        basting: '/static/assets/socrates_outlines_v5.webp?v=5',
+        map: '/static/assets/socrates_bayeux_map_v5.webp?v=5',
+      };
+
+      function loadImage(src) {
+        return new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = src;
+        });
+      }
+
+      // ── WebGL Bayeux Embroidery Shader (<0.3ms / frame!) ───────────────────────
+      let gl = null;
+      let uProgressLoc = null;
+      let uPanLoc = null;
+      let uTimeLoc = null;
+      let uRotatedLoc = null;
+      let fallback2d = null;
+      let loadedImgs = null;
+
+      const VERT_SRC = `
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+          gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+      `;
+
+      // Authentic House of the Dragon / Bayeux woven tapestry construction:
+      // 1) Pure warm golden flax burlap cloth (100% blank at 0%!)
+      // 2) Bold dark-espresso embroidered stem-stitch outlines sprout FIRST along figures & arch
+      // 3) Matte dyed wool/linen tapestry fills bloom INSIDE the stitched outlines by real woven cells
+      // 4) Warm golden ember sparks glow subtly along the freshly stitched active edge!
+      const FRAG_SRC = `
+        precision mediump float;
+        varying vec2 vUv;
+        uniform sampler2D uLinen;
+        uniform sampler2D uWoven;
+        uniform sampler2D uBasting;
+        uniform sampler2D uWeaveMap;
+        uniform float uProgress;
+        uniform float uPan;
+        uniform float uTime;
+        uniform float uRotated;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          // On portrait screens, rotate 90 deg clockwise so Plato/arch sit at top,
+          // Socrates/cupbearer in middle, Crito/disciples at bottom — weaving UP -> DOWN!
+          vec2 baseUv = (uRotated > 0.5) ? vec2(vUv.y, 1.0 - vUv.x) : vUv;
+
+          // Constant cinematic close-up zoom (NO zoom-out at the end!):
+          // Scrolls smoothly from Plato's edge (0.0) straight down to the bottom (1.0)!
+          float z = (uRotated > 0.5) ? 1.56 : 1.44;
+          float span = 1.0 / z;
+          float halfSpan = 0.5 * span;
+          float panP = smoothstep(0.0, 1.0, clamp(uPan, 0.0, 1.0));
+          float trackX = mix(halfSpan, 1.0 - halfSpan, panP);
+          vec2 artUv = vec2(
+            trackX + (baseUv.x - 0.5) * span,
+            0.5 + (baseUv.y - 0.5) * span
+          );
+
+          vec3 linen    = texture2D(uLinen, artUv).rgb;
+          vec3 woven    = texture2D(uWoven, artUv).rgb;
+          vec4 outlines = texture2D(uBasting, artUv);
+          vec3 rMap     = texture2D(uWeaveMap, artUv).rgb;
+
+          float rArr  = rMap.r;  // Hero-first Plato -> Disciples arrival order
+          float gTuft = rMap.g;  // Real coarse woven-cell & tuft edge scatter
+          float bHero = rMap.b;  // Strong outline / hero figure mask
+
+          // Guarantee 100% pure untouched blank linen from 0% to 4% scroll,
+          // and push slightly past 1.0 (to 1.12) at 100% so EVERY bottom-edge cell closes seamlessly!
+          float pRaw = clamp((uProgress - 0.04) / 0.94, 0.0, 1.0);
+          float globalStart = smoothstep(0.0, 0.032, pRaw);
+          float p = pRaw * 1.12;
+
+          // Stage 1: Bold raised dark-espresso embroidered outlines sprout FIRST ahead of color!
+          float lineT = rArr - 0.14 - bHero * 0.10 + (gTuft - 0.5) * 0.040;
+          float lineDraw = smoothstep(lineT - 0.022, lineT + 0.018, p) * globalStart;
+          // Crisp dark stitched thread sitting physically on the warm golden flax linen
+          vec3 col = mix(linen, outlines.rgb, outlines.a * lineDraw * 0.96);
+
+          // Stage 2: Matte dyed tapestry wool/linen fills bloom in tight organic Bayeux tufts inside outlines!
+          float fillT = rArr + (gTuft - 0.5) * 0.056;
+          // Crisp woven-tuft snap (organic embroidered cluster edge, NO confetti holes or soft blur!)
+          float fillMask = smoothstep(fillT - 0.014, fillT + 0.010, p) * globalStart;
+
+          // Subtle dark embroidered border cuff right around each blooming tuft edge (like the dragon wings!)
+          float edgeBand = smoothstep(fillT - 0.026, fillT - 0.011, p) * (1.0 - fillMask) * globalStart;
+          col *= (1.0 - edgeBand * 0.30);
+
+          col = mix(col, woven, fillMask);
+
+          // Stage 3: Warm glowing orange-gold House of the Dragon ember sparks along freshly sewn threads!
+          float frontier = exp(-pow((p - fillT) * 32.0, 2.0)) * globalStart;
+          float activeMask = step(0.004, pRaw) * (1.0 - step(0.992, pRaw));
+          // Subtle warm golden glow kissing the active stitch rim
+          float rimPulse = 0.72 + 0.28 * sin(uTime * 3.1 + artUv.x * 16.0 - artUv.y * 12.0);
+          col += vec3(0.32, 0.15, 0.035) * frontier * rimPulse * activeMask * (0.28 + 0.72 * bHero);
+
+          // Crisp tiny drifting glowing embers near the freshly stitched dragon-style frontier
+          vec2 sparkGrid = artUv * vec2(84.0, 56.0) + vec2(-uTime * 0.22, uTime * 0.38);
+          vec2 sgId = floor(sparkGrid);
+          vec2 sgF  = fract(sparkGrid) - 0.5;
+          float rnd = hash21(sgId);
+          float sparkDot = smoothstep(0.18, 0.02, length(sgF - vec2(rnd - 0.5, fract(rnd * 17.3) - 0.5) * 0.55));
+          float sparkOn = step(0.91, rnd) * (0.5 + 0.5 * sin(uTime * 5.0 + rnd * 40.0));
+          float sparkZone = smoothstep(0.20, 0.0, abs(p - rArr));
+          col += vec3(1.0, 0.56, 0.16) * sparkDot * sparkOn * sparkZone * activeMask * 1.15;
+
+          // Subtle warm candlelit museum vignette around screen frame
+          vec2 vd = (vUv - vec2(0.5)) * vec2(1.14, 1.14);
+          float vig = 1.0 - 0.18 * dot(vd, vd);
+          col *= clamp(vig, 0.78, 1.0);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      function compileShader(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(s) || 'Shader compile error');
+        }
+        return s;
+      }
+
+      function uploadTex(unit, img) {
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        return tex;
+      }
+
+      function initWebGL(imgs) {
+        gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' })
+          || canvas.getContext('experimental-webgl');
+        if (!gl) return false;
+
+        const prog = gl.createProgram();
+        gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+        gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(prog) || 'Program link error');
+        }
+        gl.useProgram(prog);
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const aPos = gl.getAttribLocation(prog, 'aPos');
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        uploadTex(0, imgs.linen);
+        uploadTex(1, imgs.woven);
+        uploadTex(2, imgs.basting);
+        uploadTex(3, imgs.map);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uLinen'), 0);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uWoven'), 1);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uBasting'), 2);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uWeaveMap'), 3);
+
+        uProgressLoc = gl.getUniformLocation(prog, 'uProgress');
+        uPanLoc = gl.getUniformLocation(prog, 'uPan');
+        uTimeLoc = gl.getUniformLocation(prog, 'uTime');
+        uRotatedLoc = gl.getUniformLocation(prog, 'uRotated');
+        return true;
+      }
+
+      let isRotated = false;
+      function syncOrientationClass() {
+        const fs = !!document.fullscreenElement;
+        isRotated = !fs && window.innerHeight > window.innerWidth;
+        document.documentElement.classList.toggle('is-fullscreen', fs);
+        document.documentElement.classList.toggle('is-portrait', isRotated);
+        canvas.setAttribute(
+          'aria-label',
+          isRotated
+            ? 'Vertical embroidered tapestry of The Death of Socrates'
+            : 'Horizontal embroidered tapestry of The Death of Socrates'
+        );
+      }
+
+      function resizeCanvas() {
+        syncOrientationClass();
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.round(rect.width * dpr));
+        const h = Math.max(1, Math.round(rect.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        if (gl) gl.viewport(0, 0, w, h);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      syncOrientationClass();
+
+      function stageTitle(p, done) {
+        if (done) return 'Finished Embroidery · 1787 · Met CC0';
+        if (p < 0.05) return 'Blank Aged Linen';
+        if (p < 0.28) return 'I · Basting & Seated Plato';
+        if (p < 0.52) return 'II · Crimson Tunic & Hemlock';
+        if (p < 0.78) return 'III · Socrates & The Raised Hand';
+        return 'IV · Disciples & Full Reveal';
+      }
+
+      function tick(nowMs) {
+        curP += (targetP - curP) * 0.14;
+        if (Math.abs(targetP - curP) < 0.00025) curP = targetP;
+
+        // Reversible scrubbing IN BETWEEN — locked FOREVER at 100% once completed!
+        if (!completed) {
+          displayP = curP;
+          if (curP >= 0.992) {
+            displayP = 1.0;
+            completed = true;
+            replayBtn.hidden = false;
+          }
+        }
+
+        if (gl) {
+          gl.uniform1f(uProgressLoc, displayP);
+          gl.uniform1f(uPanLoc, curP);
+          gl.uniform1f(uTimeLoc, nowMs * 0.001);
+          gl.uniform1f(uRotatedLoc, isRotated ? 1.0 : 0.0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } else if (fallback2d && loadedImgs) {
+          const w = canvas.width, h = canvas.height;
+          fallback2d.save();
+          if (isRotated) {
+            fallback2d.translate(w, 0);
+            fallback2d.rotate(Math.PI / 2);
+            fallback2d.drawImage(loadedImgs.linen, 0, 0, h, w);
+            fallback2d.globalAlpha = displayP;
+            fallback2d.drawImage(loadedImgs.woven, 0, 0, h, w);
+          } else {
+            fallback2d.drawImage(loadedImgs.linen, 0, 0, w, h);
+            fallback2d.globalAlpha = displayP;
+            fallback2d.drawImage(loadedImgs.woven, 0, 0, w, h);
+          }
+          fallback2d.restore();
+        }
+
+        // Minimal HUD updates
+        const pct = Math.round(displayP * 100);
+        pctLabel.textContent = `${pct}%`;
+        progressFill.style.width = `${(displayP * 100).toFixed(2)}%`;
+        stageLabel.textContent = stageTitle(displayP, completed);
+        openingPlate.style.opacity = String(clamp(1 - (displayP - 0.02) / 0.07));
+        if (mobileHint) {
+          mobileHint.textContent = completed
+            ? 'Tapestry complete · tap Full for landscape'
+            : 'Scroll down to embroider · tap Full for landscape';
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      async function boot() {
+        try {
+          const [linen, woven, basting, map] = await Promise.all([
+            loadImage(urls.linen),
+            loadImage(urls.woven),
+            loadImage(urls.basting),
+            loadImage(urls.map),
+          ]);
+          loadedImgs = { linen, woven, basting, map };
+          if (!initWebGL(loadedImgs)) {
+            fallback2d = canvas.getContext('2d');
+          }
+          resizeCanvas();
+          targetP = computeScrollProgress();
+          curP = targetP;
+          displayP = targetP;
+          loadingVeil.classList.add('done');
+          requestAnimationFrame(tick);
+        } catch (err) {
+          loadingVeil.textContent = `Could not load tapestry: ${err.message}`;
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

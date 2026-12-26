@@ -1,23 +1,24 @@
-/* BondBreak v6.1 — Calm Minimalist Studio (Rowan-clean, zero clutter) */
+/* BondBreak — Calm Minimalist Studio (Rowan-clean, zero clutter) */
 
 :root {
-  --bg: #faf9f6;
-  --surface: #ffffff;
-  --surface-soft: #f4f2ec;
-  --surface-hover: #ece9e1;
-  --viewport-bg: #faf8f4;
-  --ink: #1a1917;
-  --ink-2: #5e5a52;
-  --ink-3: #969085;
-  --line: rgba(26, 25, 23, 0.085);
-  --line-strong: rgba(26, 25, 23, 0.16);
-  --accent: #2d6a4f;
-  --accent-hover: #22543e;
-  --danger: #b9382c;
-  --warn: #b45309;
+  --bg: #11100e;
+  --surface: rgba(20, 18, 15, 0.72);
+  --surface-soft: rgba(238, 231, 216, 0.055);
+  --surface-hover: rgba(238, 231, 216, 0.10);
+  --viewport-bg: #141210;
+  --ink: #eee7d8;
+  --ink-2: rgba(238, 231, 216, 0.74);
+  --ink-3: rgba(238, 231, 216, 0.48);
+  --line: rgba(238, 231, 216, 0.13);
+  --line-strong: rgba(238, 231, 216, 0.22);
+  --accent: #b33b2e;
+  --accent-hover: #cf4c3d;
+  --ok: #7fa088;
+  --danger: #cf4c3d;
+  --warn: #c79a58;
 
-  --font-sans: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
 
   --radius-sm: 6px;
   --radius: 10px;
@@ -41,12 +42,12 @@ html, body {
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 ::selection {
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
 }
 
 .mono {
@@ -99,6 +100,14 @@ html, body {
   gap: 9px;
 }
 
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  color: inherit;
+}
+
 .brand-name {
   font-size: 16px;
   font-weight: 600;
@@ -106,10 +115,67 @@ html, body {
   color: var(--ink);
 }
 
-.brand-ver {
+.topbar-nav-link {
+  text-decoration: none;
+}
+
+.recent-menu {
+  min-width: 260px;
+  max-width: 300px;
+}
+
+.recent-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.recent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  text-decoration: none;
+  color: var(--ink);
+  border-radius: 6px;
+  font-size: 12px;
+  transition: background 120ms ease;
+}
+.recent-item:hover {
+  background: var(--surface-soft);
+}
+.recent-item-sub {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--ink-3);
+}
+
+.compare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.compare-select {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.compare-delta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--warn);
+}
+@media (max-width: 640px) {
+  .topbar-nav-link { display: none; }
 }
 
 .health-dot-btn {
@@ -695,8 +761,7 @@ html, body {
   gap: 6px;
   padding: 4px 10px;
   border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(8px);
+  background: rgba(17, 16, 14, 0.84);
   font-size: 11.5px;
   font-weight: 500;
   color: var(--ink);
@@ -709,8 +774,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-2);
-  background: rgba(250, 248, 244, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(17, 16, 14, 0.84);
   padding: 3px 8px;
   border-radius: var(--radius-sm);
 }
@@ -1163,4 +1227,167 @@ input[type="range"].precision-scrubber::-moz-range-thumb {
   .kpi-value { font-size: 25px; }
   .tel-row { gap: 8px; }
   .tel-row dd { font-size: 11px; }
+}
+
+/* ── Unified Soot / Bone / Vermilion Studio Layer (Geist) ───────────────────── */
+.topbar {
+  background: rgba(17, 16, 14, 0.94);
+  border-bottom: 1px solid rgba(238, 231, 216, 0.12);
+}
+
+.brand-name {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.btn {
+  border-radius: 9999px;
+}
+.btn-primary {
+  background: #eee7d8;
+  color: #11100e;
+  font-weight: 600;
+  border: 1px solid #eee7d8;
+  box-shadow: none;
+}
+.btn-primary:hover {
+  background: #fff9ec;
+  color: #11100e;
+}
+.btn-outline {
+  background: transparent;
+  border-color: rgba(238, 231, 216, 0.22);
+  color: var(--ink);
+}
+.btn-outline:hover {
+  background: rgba(238, 231, 216, 0.08);
+  border-color: var(--ink);
+}
+
+.command-bar,
+.popover-menu,
+.viewport-wrap,
+.ai-drawer,
+.stepwise-banner {
+  background: rgba(20, 18, 15, 0.94);
+  border: 1px solid rgba(238, 231, 216, 0.14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+}
+.command-bar {
+  border-radius: 9999px;
+}
+.command-bar input,
+.solvent-select {
+  color: var(--ink);
+}
+.solvent-select option,
+select option {
+  background: #141210;
+  color: #eee7d8;
+}
+
+.viewport-wrap {
+  background: #141210;
+  border-radius: 12px;
+}
+
+.status-pill,
+.bond-readout {
+  background: rgba(17, 16, 14, 0.90);
+  border: 1px solid rgba(238, 231, 216, 0.15);
+  color: var(--ink);
+}
+.status-pill.ok { color: #7fa088; }
+.status-pill.warn { color: #c79a58; }
+.status-pill.err { color: #cf4c3d; }
+.swatch-form { color: #7fa088; }
+.swatch-break { color: #cf4c3d; }
+
+.icon-ctrl:hover {
+  background: rgba(238, 231, 216, 0.09);
+  color: var(--ink);
+}
+
+.elem-dot {
+  border-color: rgba(238, 231, 216, 0.28);
+}
+
+.preset-chip {
+  background: transparent;
+  border: 1px solid rgba(238, 231, 216, 0.16);
+  color: var(--ink-2);
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.preset-chip:hover {
+  background: rgba(238, 231, 216, 0.09);
+  border-color: #b33b2e;
+  color: var(--ink);
+}
+
+.chat-bubble.user {
+  background: #eee7d8;
+  color: #11100e;
+}
+.chat-bubble.ai {
+  background: rgba(238, 231, 216, 0.06);
+  border: 1px solid rgba(238, 231, 216, 0.12);
+  color: var(--ink);
+}
+.ai-form input {
+  background: #0d0c0a;
+  border: 1px solid rgba(238, 231, 216, 0.16);
+  color: var(--ink);
+}
+
+input[type="range"].precision-scrubber::-webkit-slider-runnable-track,
+input[type="range"].precision-scrubber::-moz-range-track {
+  background: rgba(238, 231, 216, 0.18);
+}
+input[type="range"].precision-scrubber::-webkit-slider-thumb,
+input[type="range"].precision-scrubber::-moz-range-thumb {
+  background: #b33b2e;
+  border-color: #eee7d8;
+}
+
+.progress-track {
+  background: rgba(238, 231, 216, 0.14);
+}
+.progress-fill {
+  background: #b33b2e;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(238, 231, 216, 0.20);
+}
+
+.studio-footer {
+  margin-top: auto;
+  padding: 16px 24px 20px;
+  border-top: 1px solid rgba(238, 231, 216, 0.10);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.studio-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.studio-footer-links a {
+  color: var(--ink-2);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+.studio-footer-links a:hover {
+  color: var(--ink);
+}
+@media (max-width: 640px) {
+  .command-bar { border-radius: 14px; }
+  .studio-footer { padding: 14px 14px 18px; }
 }

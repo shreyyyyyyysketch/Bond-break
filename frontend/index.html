@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BondBreak v6.1 — Reaction Transition State &amp; IRC Studio</title>
+  <title>BondBreak — Reaction Transition State &amp; IRC Studio</title>
   <meta name="description" content="Async MLIP-powered 3D chemical reaction transition state (TS) and Intrinsic Reaction Coordinate (IRC) simulation platform." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
 </head>
@@ -16,15 +16,16 @@
     <!-- ── 1. Quiet Topbar ────────────────────────────────────────────────── -->
     <header class="topbar">
       <div class="brand">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <line x1="6.5" y1="16.5" x2="12" y2="7.5" stroke="#2d6a4f" stroke-width="2" stroke-linecap="round" />
-          <line x1="12" y1="7.5" x2="17.5" y2="16.5" stroke="#b9382c" stroke-width="2" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
-          <circle cx="6.5" cy="16.5" r="2.8" fill="#fff" stroke="#1a1917" stroke-width="1.6" />
-          <circle cx="12" cy="7.5" r="2.8" fill="#2d6a4f" />
-          <circle cx="17.5" cy="16.5" r="2.8" fill="#fff" stroke="#b9382c" stroke-width="1.6" />
-        </svg>
-        <span class="brand-name">BondBreak</span>
-        <span class="brand-ver">v6.1</span>
+        <a href="/" class="brand-link" title="Back to BondBreak home">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <line x1="6.5" y1="16.5" x2="12" y2="7.5" stroke="#7fa088" stroke-width="2" stroke-linecap="round" />
+            <line x1="12" y1="7.5" x2="17.5" y2="16.5" stroke="#b33b2e" stroke-width="2" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
+            <circle cx="6.5" cy="16.5" r="2.8" fill="#11100e" stroke="#eee7d8" stroke-width="1.6" />
+            <circle cx="12" cy="7.5" r="2.8" fill="#eee7d8" />
+            <circle cx="17.5" cy="16.5" r="2.8" fill="#11100e" stroke="#b33b2e" stroke-width="1.6" />
+          </svg>
+          <span class="brand-name">BondBreak</span>
+        </a>
         <button id="tickerPill" class="health-dot-btn" type="button" title="Checking API…">
           <span id="backendDot" class="dot"></span>
           <span id="backendPill" class="sr-only">Checking API…</span>
@@ -32,6 +33,21 @@
       </div>
 
       <div class="topbar-actions">
+        <a href="/benchmarks" class="btn topbar-nav-link">Benchmarks</a>
+        <a href="/audit" class="btn topbar-nav-link">Audit .xyz</a>
+
+        <div class="popover-wrap">
+          <button id="recentMenuBtn" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" title="Recent simulations">
+            <span>Recent</span>
+          </button>
+          <div id="recentDropdown" class="popover-menu recent-menu" role="menu" hidden>
+            <div class="popover-label">Recent runs</div>
+            <div id="recentList" class="recent-list">
+              <div class="subtle" style="padding:8px 10px;font-size:11.5px;">No recent runs yet.</div>
+            </div>
+          </div>
+        </div>
+
         <div class="popover-wrap">
           <button id="exportMenuBtn" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
             <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -319,11 +335,27 @@
             <text x="185" y="162" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">Reaction Coordinate</text>
             <text x="332" y="162" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9" fill="#969085">P</text>
             <path id="gasCurvePath" fill="none" stroke="#969085" stroke-width="1.4" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round" />
+            <path id="compareCurvePath" fill="none" stroke="#b45309" stroke-width="1.6" stroke-dasharray="5 3" stroke-linejoin="round" stroke-linecap="round" hidden />
             <path id="solvCurvePath" fill="none" stroke="#2d6a4f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
             <line id="chartScrubberLine" x1="38" y1="14" x2="38" y2="146" stroke="#1a1917" stroke-width="1" stroke-opacity="0.24" hidden />
             <circle id="chartTsDot" cx="0" cy="0" r="5" fill="#b9382c" stroke="#faf9f6" stroke-width="1.5" hidden />
             <circle id="chartActiveDot" cx="0" cy="0" r="2.8" fill="#2d6a4f" stroke="#faf9f6" stroke-width="1.2" hidden />
           </svg>
+          <div class="compare-row">
+            <label for="compareSolventSelect">Compare solvent</label>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span id="compareDeltaLabel" class="compare-delta" hidden></span>
+              <select id="compareSolventSelect" class="compare-select" aria-label="Compare against another solvent">
+                <option value="">Off</option>
+                <option value="gas">Gas</option>
+                <option value="water">Water</option>
+                <option value="acetonitrile">Acetonitrile</option>
+                <option value="dmso">DMSO</option>
+                <option value="thf">THF</option>
+                <option value="toluene">Toluene</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <dl class="telemetry-compact">
@@ -402,6 +434,17 @@
         <button id="chatSendBtn" class="btn btn-primary btn-sm" type="submit">Send</button>
       </form>
     </aside>
+
+    <footer class="studio-footer">
+      <span><strong style="color:var(--ink);">BondBreak</strong> · Built by Shreyas</span>
+      <div class="studio-footer-links">
+        <a href="/">Home</a>
+        <a href="/benchmarks">Benchmarks</a>
+        <a href="/audit">Audit .xyz</a>
+        <a href="https://www.instagram.com/shrryaas/" target="_blank" rel="noopener">@shrryaas</a>
+        <a href="mailto:shreyasbestha@gmail.com">shreyasbestha@gmail.com</a>
+      </div>
+    </footer>
   </div>
 
   <script src="/static/gif_encoder.js"></script>

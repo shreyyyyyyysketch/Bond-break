@@ -309,3 +309,94 @@ def test_solvent_and_card_metadata_propagation():
         assert card["unphysical_energy"] == res["energy_reference"]["unphysical_energy"]
         assert card["reference_mismatch"] == res["energy_reference"]["reference_mismatch"]
 
+
+def test_website_pages_and_no_version_badge():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert "heroStudioBtn" in r_home.text
+    assert "socrates_bayeux_v5.webp" in r_home.text
+    assert "https://www.instagram.com/shrryaas/" in r_home.text
+    assert "shreyasbestha@gmail.com" in r_home.text
+    assert "v6.1" not in r_home.text
+
+    r_studio = client.get("/studio")
+    assert r_studio.status_code == 200
+    assert "compareSolventSelect" in r_studio.text
+    assert "recentMenuBtn" in r_studio.text
+    assert "v6.1" not in r_studio.text
+
+    r_bench = client.get("/benchmarks")
+    assert r_bench.status_code == 200
+    assert "coreBody" in r_bench.text
+    assert "shreyasbestha@gmail.com" in r_bench.text
+
+    r_audit = client.get("/audit")
+    assert r_audit.status_code == 200
+    assert "xyzText" in r_audit.text
+    assert "https://www.instagram.com/shrryaas/" in r_audit.text
+
+    r_sum = client.get("/api/benchmark/summary")
+    assert r_sum.status_code == 200
+    assert "latest_core_report" in r_sum.json()
+
+
+def test_audit_xyz_endpoint_ring_and_trap():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+
+    # C3H6 -78.669 kcal/mol no-bond-break zig-zag trap -> quarantine_fail
+    trap_lines = []
+    for k, e in enumerate([0.0, -18.0, -42.0, -64.0, -78.669]):
+        zig = (1 if k % 2 == 0 else -1) * 0.28
+        cc = 1.47 + (k % 2) * 0.02
+        trap_lines.extend([
+            "9",
+            f"E={e:.3f} kcal/mol",
+            "C 0.0 0.0 0.0",
+            f"C {cc:.4f} 0.0 0.0",
+            f"C {cc * 0.5:.4f} 1.26 0.0",
+            f"H -0.55 -0.50 {0.75 + zig:.4f}",
+            f"H -0.55 -0.50 {-0.75 - zig:.4f}",
+            f"H {cc + 0.55:.4f} -0.50 {0.75 - zig:.4f}",
+            f"H {cc + 0.55:.4f} -0.50 {-0.75 + zig:.4f}",
+            f"H {cc * 0.5:.4f} 1.92 {0.78 + zig:.4f}",
+            f"H {cc * 0.5:.4f} 1.92 {-0.78 - zig:.4f}",
+        ])
+    res_trap = client.post("/api/audit-xyz", json={"xyz_text": "\n".join(trap_lines), "solvent": "gas"})
+    assert res_trap.status_code == 200
+    body = res_trap.json()
+    assert body["validation_tier"] == "quarantine_fail"
+    assert body["irc_sanity"]["no_bond_change"] is True
+    assert body["energy_reference"]["unphysical_energy"] is True
+    assert body["irc_smoothness"]["zigzag_frame_count"] > 0
+
+    # Invalid single-frame xyz -> 400
+    res_bad = client.post("/api/audit-xyz", json={"xyz_text": "1\nE=0\nH 0 0 0"})
+    assert res_bad.status_code == 400
+
+
+def test_shared_reaction_og_meta_tags():
+    app, _ = _make_test_app()
+    client = TestClient(app)
+    r = client.post(
+        "/api/simulate",
+        json={
+            "reaction": "SN2 Finkelstein",
+            "reactant_smiles": "CBr.[Cl-]",
+            "product_smiles": "CCl.[Br-]",
+            "total_charge": -1,
+            "spin_multiplicity": 1,
+            "solvent": "acetonitrile",
+            "is_ionic": True,
+        },
+    )
+    assert r.status_code in (200, 202)
+    ck = r.json()["cache_key"]
+    page = client.get(f"/r/{ck}")
+    assert page.status_code == 200
+    assert 'property="og:title"' in page.text
+    assert 'property="og:description"' in page.text
+    assert "SN2 Finkelstein" in page.text

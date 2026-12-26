@@ -45,6 +45,7 @@ if modal is not None:
         )
         .add_local_python_source("backend")
         .add_local_dir("frontend", remote_path="/root/frontend")
+        .add_local_dir("benchmarks", remote_path="/root/benchmarks")
     )
 
     # Full GPU worker image with MLIP + real xTB-ALPB (`tblite`) + Sella + Geodesic
@@ -109,7 +110,10 @@ if modal is not None:
     @app.function(
         image=api_image,
         timeout=120,
-        env={"BONDBREAK_FRONTEND_DIR": "/root/frontend"},
+        env={
+            "BONDBREAK_FRONTEND_DIR": "/root/frontend",
+            "BONDBREAK_BENCHMARKS_DIR": "/root/benchmarks",
+        },
         secrets=[modal.Secret.from_name("bondbreak-secrets")],
     )
     @modal.asgi_app()

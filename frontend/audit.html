@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trajectory Auditor — BondBreak</title>
+  <meta name="description" content="Upload any multi-frame .xyz IRC trajectory for instant bond-change, energy sanity, smoothness, and coupled-mode diagnostics." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/site.css" />
+  <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <line x1="6.5" y1="16.5" x2="12" y2="7.5" stroke="#7fa088" stroke-width="2" stroke-linecap="round" />
+          <line x1="12" y1="7.5" x2="17.5" y2="16.5" stroke="#b33b2e" stroke-width="2" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
+          <circle cx="6.5" cy="16.5" r="2.8" fill="#11100e" stroke="#eee7d8" stroke-width="1.6" />
+          <circle cx="12" cy="7.5" r="2.8" fill="#eee7d8" />
+          <circle cx="17.5" cy="16.5" r="2.8" fill="#11100e" stroke="#b33b2e" stroke-width="1.6" />
+        </svg>
+        <span>BondBreak</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link" href="/studio">Studio</a>
+        <a class="nav-link" href="/benchmarks">Benchmarks</a>
+        <a class="nav-link active" href="/audit">Audit .xyz</a>
+        <a class="nav-link hide-sm" href="https://github.com/shreyyyyyyysketch/Bond-break" target="_blank" rel="noopener">GitHub</a>
+        <a class="header-cta" href="/studio">Open Studio</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-kicker">Zero-GPU diagnostic tool</div>
+        <h1 class="page-title">.xyz Trajectory Auditor</h1>
+        <p class="page-sub">
+          Drop in any multi-frame <span class="mono">.xyz</span> from ORCA, Gaussian, xTB, or BondBreak to check
+          bond-change sensitivity (<span class="mono">1.8 / 2.0 / 2.2 Å</span>), energy sanity, frame zig-zagging, and coupled stretches in milliseconds.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container audit-grid">
+        <!-- Input panel -->
+        <div class="panel">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload .xyz file">
+            <div style="font-size:13.5px;font-weight:500;">Drop a multi-frame <span class="mono">.xyz</span> here or click to browse</div>
+            <div class="subtle" style="font-size:11.5px;margin-top:4px;">Up to 500 frames · 120 atoms · optional <span class="mono">E=...</span> energy on comment lines</div>
+            <input id="fileInput" type="file" accept=".xyz,.txt" hidden />
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <button id="demoRingBtn" class="btn btn-outline btn-sm" type="button">Demo: C₆ ring opening</button>
+            <button id="demoTrapBtn" class="btn btn-outline btn-sm" type="button">Demo: C₃H₆ −78 kcal/mol trap</button>
+          </div>
+
+          <label for="xyzText" class="sr-only">.xyz trajectory text</label>
+          <textarea id="xyzText" class="xyz-input" placeholder="Paste multi-frame .xyz coordinates here..."></textarea>
+
+          <div class="audit-controls">
+            <div style="display:flex;gap:8px;align-items:center;">
+              <label for="auditSolvent" class="subtle" style="font-size:12px;">Solvent</label>
+              <select id="auditSolvent" class="audit-select">
+                <option value="gas">Gas phase</option>
+                <option value="water">Water</option>
+                <option value="acetonitrile">Acetonitrile</option>
+                <option value="dmso">DMSO</option>
+              </select>
+            </div>
+            <button id="runAuditBtn" class="btn btn-primary" type="button">Audit trajectory</button>
+          </div>
+          <div id="auditMsg" class="status-msg"></div>
+        </div>
+
+        <!-- Results panel -->
+        <div class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+            <h2 style="font-size:16px;font-weight:600;" id="resultTitle">Waiting for trajectory</h2>
+            <span id="verdictBadge" class="badge badge-neutral">No audit yet</span>
+          </div>
+
+          <div id="auditViewer" class="audit-viewer"></div>
+          <div id="auditScrubRow" class="audit-scrubber-row" hidden>
+            <button id="auditPlayBtn" class="btn btn-outline btn-sm" type="button">Play</button>
+            <input id="auditScrubber" type="range" min="0" max="0" value="0" />
+            <span id="auditFrameLabel" class="mono subtle" style="font-size:11px;min-width:44px;text-align:right;">0/0</span>
+          </div>
+
+          <svg id="auditEnergySvg" viewBox="0 0 420 120" style="width:100%;height:120px;margin-bottom:14px;" hidden>
+            <path id="auditEnergyPath" fill="none" stroke="#eee7d8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+            <circle id="auditActiveDot" cx="0" cy="0" r="4" fill="#b33b2e" stroke="#eee7d8" stroke-width="1.4" />
+            <text id="auditEMax" x="6" y="14" font-family="Geist Mono, monospace" font-size="9" fill="#8f897d"></text>
+            <text id="auditEMin" x="6" y="114" font-family="Geist Mono, monospace" font-size="9" fill="#8f897d"></text>
+          </svg>
+
+          <div class="audit-metrics">
+            <div class="mini-metric">
+              <div class="mini-metric-label">Max Δr (heavy)</div>
+              <div id="mMaxDr" class="mini-metric-val">—</div>
+            </div>
+            <div class="mini-metric">
+              <div class="mini-metric-label">Barrier Eₐ</div>
+              <div id="mBarrier" class="mini-metric-val">—</div>
+            </div>
+            <div class="mini-metric">
+              <div class="mini-metric-label">Reaction ΔE</div>
+              <div id="mDeltaE" class="mini-metric-val">—</div>
+            </div>
+            <div class="mini-metric">
+              <div class="mini-metric-label">Frag Δ</div>
+              <div id="mFrag" class="mini-metric-val">—</div>
+            </div>
+            <div class="mini-metric">
+              <div class="mini-metric-label">Zig-zag frames</div>
+              <div id="mZigzag" class="mini-metric-val">—</div>
+            </div>
+            <div class="mini-metric">
+              <div class="mini-metric-label">Flags</div>
+              <div id="mFlags" class="mini-metric-val" style="font-size:12px;">—</div>
+            </div>
+          </div>
+
+          <div id="sensitivityWrap" hidden>
+            <div class="section-kicker" style="margin-bottom:6px;">Bond-break threshold sensitivity</div>
+            <div class="table-wrap" style="margin-bottom:14px;">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Cutoff</th><th>Any change</th><th>Broken</th><th>Formed</th></tr>
+                </thead>
+                <tbody id="sensitivityBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="auditWarnings" class="subtle" style="font-size:12px;line-height:1.5;"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div><strong style="color:var(--ink);">BondBreak</strong> · Powered by <span class="mono">POST /api/audit-xyz</span> and <span class="mono">irc_diagnostics.py</span>.</div>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/studio">Studio</a>
+        <a href="/benchmarks">Benchmarks</a>
+        <a class="footer-pill" href="https://www.instagram.com/shrryaas/" target="_blank" rel="noopener">@shrryaas</a>
+        <a class="footer-pill" href="mailto:shreyasbestha@gmail.com">shreyasbestha@gmail.com</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const CPK = {
+      H:  { color: '#f3ede0', r: 0.24 },
+      C:  { color: '#8f8779', r: 0.36 },
+      N:  { color: '#3b6fd4', r: 0.35 },
+      O:  { color: '#d9483b', r: 0.33 },
+      F:  { color: '#4da362', r: 0.31 },
+      Cl: { color: '#2e9e5b', r: 0.42 },
+      Br: { color: '#9c4221', r: 0.46 },
+    };
+
+    function buildRingOpeningDemo() {
+      const energies = [0.0, 4.2, 9.8, 12.9, 4.5, -5.2, -14.4];
+      const stretch = [1.49, 1.62, 1.81, 1.99, 2.21, 2.45, 2.63];
+      const lines = [];
+      for (let k = 0; k < energies.length; k++) {
+        const d = stretch[k];
+        const side = 1.48;
+        lines.push('6');
+        lines.push(`E=${energies[k].toFixed(2)} kcal/mol frame=${k}`);
+        lines.push(`C  0.000  0.000  0.000`);
+        lines.push(`C  ${(d).toFixed(4)}  0.000  0.000`);
+        lines.push(`C  ${(d + 0.52).toFixed(4)}  ${side.toFixed(4)}  0.000`);
+        lines.push(`C  ${(d - 0.15).toFixed(4)}  ${(side * 1.85).toFixed(4)}  0.100`);
+        lines.push(`C  0.350  ${(side * 1.85).toFixed(4)}  -0.080`);
+        lines.push(`C -0.450  ${side.toFixed(4)}  0.000`);
+      }
+      return lines.join('\n');
+    }
+
+    function buildTrapDemo() {
+      const energies = [0.0, -8.5, -24.0, -45.2, -62.1, -71.4, -78.669];
+      const lines = [];
+      for (let k = 0; k < energies.length; k++) {
+        const zig = (k % 2 === 0 ? 1 : -1) * 0.28;
+        const cc = 1.47 + (k % 2) * 0.02;
+        lines.push('9');
+        lines.push(`E=${energies[k].toFixed(3)} kcal/mol frame=${k}`);
+        lines.push(`C  0.0000  0.0000  0.0000`);
+        lines.push(`C  ${cc.toFixed(4)}  0.0000  0.0000`);
+        lines.push(`C  ${(cc * 0.5).toFixed(4)}  1.2600  0.0000`);
+        lines.push(`H -0.5500 -0.5000  ${(0.75 + zig).toFixed(4)}`);
+        lines.push(`H -0.5500 -0.5000  ${(-0.75 - zig).toFixed(4)}`);
+        lines.push(`H  ${(cc + 0.55).toFixed(4)} -0.5000  ${(0.75 - zig).toFixed(4)}`);
+        lines.push(`H  ${(cc + 0.55).toFixed(4)} -0.5000  ${(-0.75 + zig).toFixed(4)}`);
+        lines.push(`H  ${(cc * 0.5).toFixed(4)}  1.9200  ${(0.78 + zig).toFixed(4)}`);
+        lines.push(`H  ${(cc * 0.5).toFixed(4)}  1.9200  ${(-0.78 - zig).toFixed(4)}`);
+      }
+      return lines.join('\n');
+    }
+
+    let viewer = null;
+    let currentData = null;
+    let curIdx = 0;
+    let playTimer = null;
+
+    function drawDash(v, a, b, color) {
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const segs = Math.max(3, Math.floor(len / 0.24));
+      for (let s = 0; s < segs; s++) {
+        if (s % 2 === 1) continue;
+        const t0 = s / segs, t1 = Math.min(1, (s + 0.65) / segs);
+        v.addCylinder({
+          start: { x: a.x + dx * t0, y: a.y + dy * t0, z: a.z + dz * t0 },
+          end:   { x: a.x + dx * t1, y: a.y + dy * t1, z: a.z + dz * t1 },
+          radius: 0.065, color, opacity: 0.85, fromCap: 2, toCap: 2,
+        });
+      }
+    }
+
+    function renderFrame(idx) {
+      if (!currentData || !viewer) return;
+      curIdx = idx;
+      viewer.removeAllShapes();
+      const coords = currentData.frames[idx];
+      const syms = currentData.symbols;
+      const bonds = (currentData.bonds_v2 && currentData.bonds_v2[idx]) || [];
+      for (let i = 0; i < syms.length; i++) {
+        const p = coords[i];
+        const spec = CPK[syms[i]] || { color: '#7d828a', r: 0.34 };
+        viewer.addSphere({ center: { x: p[0], y: p[1], z: p[2] }, radius: spec.r, color: spec.color });
+      }
+      for (const b of bonds) {
+        const p1 = coords[b.i], p2 = coords[b.j];
+        if (!p1 || !p2) continue;
+        const a = { x: p1[0], y: p1[1], z: p1[2] }, c = { x: p2[0], y: p2[1], z: p2[2] };
+        if (b.status === 'solid') {
+          viewer.addCylinder({ start: a, end: c, radius: 0.1, color: '#a39b8d', fromCap: 1, toCap: 1 });
+        } else {
+          drawDash(viewer, a, c, b.kind === 'forming' ? '#7fa088' : '#b33b2e');
+        }
+      }
+      viewer.render();
+      document.getElementById('auditScrubber').value = String(idx);
+      document.getElementById('auditFrameLabel').textContent = `${idx + 1}/${currentData.frame_count}`;
+      updateEnergyDot(idx);
+    }
+
+    let energyCoords = [];
+    function drawEnergyChart(energies) {
+      const svg = document.getElementById('auditEnergySvg');
+      if (!energies || energies.length < 2) { svg.setAttribute('hidden', ''); return; }
+      svg.removeAttribute('hidden');
+      const minE = Math.min(...energies), maxE = Math.max(...energies);
+      const span = Math.max(maxE - minE, 1e-3);
+      const w = 420, h = 120, padL = 44, padR = 12, padT = 14, padB = 14;
+      energyCoords = energies.map((e, i) => ({
+        x: padL + (i / (energies.length - 1)) * (w - padL - padR),
+        y: padT + (1 - (e - minE) / span) * (h - padT - padB),
+      }));
+      const d = energyCoords.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+      document.getElementById('auditEnergyPath').setAttribute('d', d);
+      document.getElementById('auditEMax').textContent = `${maxE.toFixed(1)}`;
+      document.getElementById('auditEMin').textContent = `${minE.toFixed(1)}`;
+      updateEnergyDot(0);
+    }
+
+    function updateEnergyDot(idx) {
+      const pt = energyCoords[idx];
+      if (!pt) return;
+      const dot = document.getElementById('auditActiveDot');
+      dot.setAttribute('cx', pt.x.toFixed(1));
+      dot.setAttribute('cy', pt.y.toFixed(1));
+    }
+
+    async function runAudit(name = 'Uploaded trajectory') {
+      const xyz_text = document.getElementById('xyzText').value.trim();
+      const msg = document.getElementById('auditMsg');
+      if (!xyz_text) {
+        msg.textContent = 'Paste a .xyz trajectory or click a demo button first.';
+        msg.className = 'status-msg err';
+        return;
+      }
+      msg.textContent = 'Running diagnostics…';
+      msg.className = 'status-msg';
+      const solvent = document.getElementById('auditSolvent').value;
+      try {
+        const res = await fetch('/api/audit-xyz', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            xyz_text,
+            solvent,
+            solvation_mode: solvent === 'gas' ? 'gas_only' : 'alpb_xtb_fallback',
+            name,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const errText = (data.detail && data.detail.error) || data.error || 'Audit failed.';
+          msg.textContent = errText;
+          msg.className = 'status-msg err';
+          return;
+        }
+        currentData = data;
+        msg.textContent = `Audited ${data.frame_count} frames (${data.atom_count} atoms) instantly.`;
+        msg.className = 'status-msg ok';
+
+        document.getElementById('resultTitle').textContent = data.name || 'Trajectory audit';
+        const badge = document.getElementById('verdictBadge');
+        badge.textContent = data.validation_tier;
+        badge.className = `badge ${data.validation_tier === 'clean_pass' ? 'badge-ok' : (data.validation_tier === 'quarantine_fail' ? 'badge-err' : 'badge-warn')}`;
+
+        const sanity = data.irc_sanity || {};
+        const energy = data.energy_reference || {};
+        const smooth = data.irc_smoothness || {};
+        document.getElementById('mMaxDr').textContent = `${Number(sanity.max_delta_r_ang ?? 0).toFixed(2)} Å`;
+        document.getElementById('mBarrier').textContent = `${Number(data.barrier_kcal ?? 0).toFixed(1)} kcal`;
+        document.getElementById('mDeltaE').textContent = `${Number(data.reaction_energy_kcal ?? 0) >= 0 ? '+' : ''}${Number(data.reaction_energy_kcal ?? 0).toFixed(1)} kcal`;
+        document.getElementById('mFrag').textContent = String(sanity.fragment_count_delta ?? 0);
+        document.getElementById('mZigzag').textContent = `${smooth.zigzag_frame_count ?? 0}${smooth.is_smooth ? ' (ok)' : ' (noisy)'}`;
+
+        const flags = [];
+        if (sanity.no_bond_change) flags.push('no_bond_change');
+        if (energy.unphysical_energy) flags.push('unphysical_energy');
+        if (energy.reference_mismatch) flags.push('reference_mismatch');
+        document.getElementById('mFlags').textContent = flags.length ? flags.join(', ') : 'none';
+        document.getElementById('mFlags').style.color = flags.length ? 'var(--danger)' : 'var(--accent)';
+
+        const sens = sanity.threshold_sensitivity || {};
+        const sensWrap = document.getElementById('sensitivityWrap');
+        const sensBody = document.getElementById('sensitivityBody');
+        const keys = Object.keys(sens).sort();
+        if (keys.length) {
+          sensWrap.hidden = false;
+          sensBody.innerHTML = keys.map((k) => {
+            const row = sens[k];
+            const brk = (row.broken || []).length;
+            const frm = (row.formed || []).length;
+            return `<tr><td class="mono">${k} Å</td><td>${row.any_change ? '<span class="badge badge-ok">yes</span>' : '<span class="badge badge-err">no</span>'}</td><td class="mono">${brk}</td><td class="mono">${frm}</td></tr>`;
+          }).join('');
+        } else {
+          sensWrap.hidden = true;
+        }
+
+        const warnings = [...(energy.warnings || []), ...(smooth.warnings || [])];
+        if ((sanity.coupled_modes || []).length) {
+          warnings.push(`Coupled modes within 0.15 Å: ${sanity.coupled_modes.map((m) => `${m.label} (${Number(m.delta_r_ang).toFixed(2)} Å)`).join(', ')}`);
+        }
+        const escWarn = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        document.getElementById('auditWarnings').innerHTML = warnings.length
+          ? warnings.map((w) => `• ${escWarn(w)}`).join('<br />')
+          : 'No sanity or smoothness warnings detected.';
+
+        if (!viewer && typeof $3Dmol !== 'undefined') {
+          viewer = $3Dmol.createViewer(document.getElementById('auditViewer'), { backgroundColor: '#141210', antialias: true });
+        }
+        document.getElementById('auditScrubRow').hidden = false;
+        const scrub = document.getElementById('auditScrubber');
+        scrub.max = String(Math.max(0, data.frame_count - 1));
+        drawEnergyChart(data.energies_kcal);
+        renderFrame(0);
+        if (viewer) {
+          viewer.zoomTo();
+          viewer.render();
+        }
+      } catch (err) {
+        msg.textContent = `Request failed: ${err.message}`;
+        msg.className = 'status-msg err';
+      }
+    }
+
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      const file = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!file) return;
+      document.getElementById('xyzText').value = await file.text();
+      runAudit(file.name);
+    });
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      document.getElementById('xyzText').value = await file.text();
+      runAudit(file.name);
+    });
+
+    document.getElementById('demoRingBtn').addEventListener('click', () => {
+      document.getElementById('xyzText').value = buildRingOpeningDemo();
+      document.getElementById('auditSolvent').value = 'gas';
+      runAudit('C₆ bare-carbon ring opening (demo)');
+    });
+    document.getElementById('demoTrapBtn').addEventListener('click', () => {
+      document.getElementById('xyzText').value = buildTrapDemo();
+      document.getElementById('auditSolvent').value = 'gas';
+      runAudit('C₃H₆ −78.669 kcal/mol trap (demo)');
+    });
+    document.getElementById('runAuditBtn').addEventListener('click', () => runAudit('Pasted trajectory'));
+    document.getElementById('auditScrubber').addEventListener('input', (e) => renderFrame(Number(e.target.value)));
+    document.getElementById('auditPlayBtn').addEventListener('click', (e) => {
+      if (!currentData) return;
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+        e.target.textContent = 'Play';
+      } else {
+        e.target.textContent = 'Pause';
+        playTimer = setInterval(() => {
+          renderFrame((curIdx + 1) % currentData.frame_count);
+        }, 180);
+      }
+    });
+  </script>
+</body>
+</html>

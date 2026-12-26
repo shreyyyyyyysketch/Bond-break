@@ -1,29 +1,38 @@
-"""FastAPI application for BondBreak v7.0 Phase 2.
+"""FastAPI application for BondBreak.
 
 Endpoints:
 - `GET  /health`                    : health check & active worker/MLIP backend metadata
 - `POST /api/decompose`             : Groq Llama-3.3-70B multi-step mechanism decomposition
 - `POST /api/simulate`              : Gatekeeper (400) -> Canonical Cache (200) -> Async Queue (202)
+- `POST /api/audit-xyz`             : Zero-GPU IRC/bond/energy sanity auditor for any multi-frame .xyz
 - `GET  /api/reactions/{cache_key}` : Permanent shareable cached reaction lookup
-- `GET  /r/{cache_key}`             : SPA entry point for permanent shareable reaction links
+- `GET  /api/benchmark/summary`     : Benchmark reactions & latest core CI report
 - `GET  /api/jobs/{job_id}`         : Polling fallback returning status, queue position, logs & result
 - `GET  /api/jobs/{job_id}/stream`  : Resilient SSE stream backed by Redis Streams w/ Last-Event-ID resume
 - `POST /api/chat`                  : Groq Q&A endpoint
+- `GET  /`                          : Editorial landing page with live 3D hero
+- `GET  /studio`                    : Minimalist 3Dmol.js reaction studio
+- `GET  /benchmarks`                : Live benchmark results & dataset page
+- `GET  /audit`                     : Standalone .xyz trajectory auditor UI
+- `GET  /r/{cache_key}`             : Permanent shareable reaction links with Open Graph tags
 """
 
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncGenerator, Callable
 
+import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from backend.api.cache import JobStore, build_canonical_cache_key, make_job_store
@@ -37,12 +46,31 @@ from backend.api.schemas import (
     SimulateAcceptedResponse,
     SimulateRequest,
 )
+from backend.chem.bond_tracker import track_trajectory_bonds
 from backend.chem.gatekeeper import GatekeeperError, validate_reaction_step
+from backend.chem.irc_diagnostics import (
+    analyze_energy_sanity,
+    analyze_irc_smoothness,
+    analyze_trajectory_bonds,
+    classify_validation_tier,
+    parse_xyz_trajectory,
+)
 from backend.chem.llm_gateway import LLMGateway
 from backend.config import Settings, get_settings
 from backend.worker.tasks import execute_job_with_store
 
 logger = logging.getLogger(__name__)
+
+
+class AuditXyzRequest(BaseModel):
+    xyz_text: str = Field(min_length=1, max_length=2_000_000)
+    solvent: str = Field(default="gas", max_length=40)
+    solvation_mode: str = Field(default="gas_only", max_length=40)
+    reacting_bonds: list[tuple[int, int]] | None = None
+    max_abs_de_kcal: float = Field(default=50.0, gt=0.0, le=500.0)
+    max_step_jump_kcal: float = Field(default=12.0, gt=0.0, le=200.0)
+    ts_frame_index: int | None = Field(default=None, ge=0)
+    name: str = Field(default="Uploaded trajectory", max_length=120)
 
 import os
 
@@ -394,11 +422,21 @@ def create_app(
 
     @app.get("/api/benchmark/summary")
     async def get_benchmark_summary() -> JSONResponse:
-        bench_path = Path(__file__).resolve().parents[2] / "benchmarks" / "reactions.json"
+        bench_dir = Path(os.getenv("BONDBREAK_BENCHMARKS_DIR") or (Path(__file__).resolve().parents[2] / "benchmarks"))
+        bench_path = bench_dir / "reactions.json"
+        report_path = bench_dir / "latest_core_report.json"
+        latest_report: dict[str, Any] | None = None
+        if report_path.exists():
+            try:
+                loaded_report = json.loads(report_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_report, dict):
+                    latest_report = loaded_report
+            except Exception:
+                logger.warning("Failed to read latest benchmark report at %s", report_path, exc_info=True)
         if not bench_path.exists():
             return JSONResponse(
                 status_code=200,
-                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": []},
+                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": [], "latest_core_report": latest_report},
             )
         try:
             reactions = json.loads(bench_path.read_text(encoding="utf-8"))
@@ -408,7 +446,7 @@ def create_app(
             logger.warning("Failed to read benchmark reactions file at %s", bench_path, exc_info=True)
             return JSONResponse(
                 status_code=200,
-                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": []},
+                content={"total": 0, "core_count": 0, "subsets": {}, "reactions": [], "latest_core_report": latest_report},
             )
         total = len(reactions)
         core_count = sum(1 for r in reactions if isinstance(r, dict) and r.get("subset") == "core")
@@ -419,6 +457,92 @@ def create_app(
                 "core_count": core_count,
                 "subsets": {"core": core_count, "full": total - core_count},
                 "reactions": reactions,
+                "latest_core_report": latest_report,
+            },
+        )
+
+    @app.post("/api/audit-xyz")
+    async def audit_xyz_trajectory(req: AuditXyzRequest) -> JSONResponse:
+        try:
+            symbols, frames, energies = parse_xyz_trajectory(req.xyz_text)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "INVALID_XYZ", "error": f"Could not parse .xyz trajectory: {exc}"},
+            ) from exc
+        if len(frames) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "TOO_FEW_FRAMES", "error": "Upload a multi-frame .xyz trajectory (at least 2 frames)."},
+            )
+        if len(frames) > 500:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "TOO_MANY_FRAMES", "error": "Maximum 500 frames per audit."},
+            )
+        if len(symbols) > 120:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "TOO_MANY_ATOMS", "error": "Maximum 120 atoms per frame for instant audit."},
+            )
+
+        e0 = float(energies[0])
+        rel_energies = [round(float(e) - e0, 4) for e in energies]
+        ts_idx = req.ts_frame_index if (req.ts_frame_index is not None and req.ts_frame_index < len(frames)) else int(np.argmax(rel_energies))
+        norm_solvent = (req.solvent or "gas").strip().lower() or "gas"
+        norm_mode = (req.solvation_mode or ("gas_only" if norm_solvent == "gas" else "alpb_xtb_fallback")).strip().lower()
+
+        bonds_report = analyze_trajectory_bonds(
+            symbols,
+            frames,
+            reacting_bonds=req.reacting_bonds,
+            thresholds_ang=(1.8, 2.0, 2.2),
+            coupled_delta_ang=0.15,
+        )
+        energy_report = analyze_energy_sanity(
+            rel_energies,
+            rel_energies,
+            solvent=norm_solvent,
+            solvation_mode=norm_mode,
+            fragment_count_delta=int(bonds_report.get("fragment_count_delta", 0)),
+            max_abs_de_kcal=req.max_abs_de_kcal,
+            max_step_jump_kcal=req.max_step_jump_kcal,
+        )
+        smooth_report = analyze_irc_smoothness(
+            symbols,
+            frames,
+            rel_energies,
+            ts_idx,
+        )
+        tier = classify_validation_tier(
+            no_bond_change=bool(bonds_report.get("no_bond_change", False)),
+            unphysical_energy=bool(energy_report.get("unphysical_energy", False)),
+            reference_mismatch=bool(energy_report.get("reference_mismatch", False)),
+            is_smooth=bool(smooth_report.get("is_smooth", True)),
+            verified_ts=not bool(bonds_report.get("no_bond_change", False)) and not bool(energy_report.get("unphysical_energy", False)),
+            ep_verified=not bool(bonds_report.get("no_bond_change", False)) and bool(smooth_report.get("is_smooth", True)),
+            mismatch_reason="no_bond_change" if bonds_report.get("no_bond_change") else None,
+            coupled_modes_count=len(bonds_report.get("coupled_modes") or []),
+        )
+        bonds_v2, _ = track_trajectory_bonds(symbols, frames)
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "name": req.name,
+                "atom_count": len(symbols),
+                "frame_count": len(frames),
+                "ts_frame_index": ts_idx,
+                "barrier_kcal": round(max(rel_energies) - rel_energies[0], 3),
+                "reaction_energy_kcal": round(rel_energies[-1] - rel_energies[0], 3),
+                "symbols": symbols,
+                "frames": [[[round(float(c), 4) for c in xyz] for xyz in fr] for fr in frames],
+                "energies_kcal": rel_energies,
+                "bonds_v2": [[b.model_dump() for b in frame_bonds] for frame_bonds in bonds_v2],
+                "validation_tier": tier,
+                "irc_sanity": bonds_report,
+                "energy_reference": energy_report,
+                "irc_smoothness": smooth_report,
             },
         )
 
@@ -541,19 +665,85 @@ def create_app(
     if FRONTEND_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
+        def _render_shared_reaction_html(cache_key: str, store: JobStore) -> HTMLResponse | dict[str, str]:
+            index_file = FRONTEND_DIR / "index.html"
+            if not index_file.exists():
+                return {"message": "BondBreak API running"}
+            raw_html = index_file.read_text(encoding="utf-8")
+            cached = store.get_cached_result(cache_key)
+            if not isinstance(cached, dict):
+                return HTMLResponse(content=raw_html)
+            rxn_name = html.escape(str(cached.get("reaction_name") or "BondBreak Reaction"), quote=True)
+            solvent = html.escape(str(cached.get("solvent") or "gas"), quote=True)
+            label = html.escape(str(cached.get("reaction_label") or "Reaction Simulation"), quote=True)
+            ea = cached.get("barrier_kcal")
+            de = cached.get("reaction_energy_kcal")
+            thermo = cached.get("thermo") if isinstance(cached.get("thermo"), dict) else {}
+            dg = thermo.get("delta_g_ddagger_kcal")
+            tier = html.escape(str(cached.get("validation_tier") or "clean_pass"), quote=True)
+            parts = [label]
+            if ea is not None:
+                parts.append(f"Ea = {float(ea):.1f} kcal/mol")
+            if de is not None:
+                parts.append(f"ΔE = {float(de):+.1f} kcal/mol")
+            if dg is not None:
+                parts.append(f"ΔG‡ = {float(dg):.1f} kcal/mol")
+            parts.append(f"solvent: {solvent}")
+            parts.append(f"tier: {tier}")
+            og_title = f"{rxn_name} — BondBreak"
+            og_desc = html.escape(" · ".join(parts), quote=True)
+            meta_block = (
+                f'  <meta property="og:type" content="website" />\n'
+                f'  <meta property="og:title" content="{og_title}" />\n'
+                f'  <meta property="og:description" content="{og_desc}" />\n'
+                f'  <meta name="twitter:card" content="summary" />\n'
+                f'  <meta name="twitter:title" content="{og_title}" />\n'
+                f'  <meta name="twitter:description" content="{og_desc}" />\n'
+                f'</head>'
+            )
+            return HTMLResponse(content=raw_html.replace("</head>", meta_block, 1))
+
         @app.get("/")
-        async def serve_index():
+        async def serve_landing():
+            landing_file = FRONTEND_DIR / "landing.html"
+            if landing_file.exists():
+                return FileResponse(str(landing_file), headers={"Cache-Control": "no-store"})
             index_file = FRONTEND_DIR / "index.html"
             if index_file.exists():
                 return FileResponse(str(index_file))
-            return {"message": "BondBreak v7.0 API running"}
+            return {"message": "BondBreak API running"}
+
+        @app.get("/studio")
+        async def serve_studio():
+            index_file = FRONTEND_DIR / "index.html"
+            if index_file.exists():
+                return FileResponse(str(index_file))
+            return {"message": "BondBreak API running"}
+
+        @app.get("/benchmarks")
+        async def serve_benchmarks():
+            bench_file = FRONTEND_DIR / "benchmarks.html"
+            if bench_file.exists():
+                return FileResponse(str(bench_file))
+            return {"message": "Benchmarks page not found"}
+
+        @app.get("/audit")
+        async def serve_audit():
+            audit_file = FRONTEND_DIR / "audit.html"
+            if audit_file.exists():
+                return FileResponse(str(audit_file))
+            return {"message": "Audit page not found"}
+
+        @app.get("/tapestry")
+        async def serve_tapestry():
+            tapestry_file = FRONTEND_DIR / "tapestry_demo.html"
+            if tapestry_file.exists():
+                return FileResponse(str(tapestry_file), headers={"Cache-Control": "no-store"})
+            return {"message": "Tapestry page not found"}
 
         @app.get("/r/{cache_key}")
-        async def serve_shared_reaction(cache_key: str):
-            index_file = FRONTEND_DIR / "index.html"
-            if index_file.exists():
-                return FileResponse(str(index_file))
-            return {"message": "BondBreak v7.0 API running"}
+        async def serve_shared_reaction(cache_key: str, store: JobStore = Depends(get_store)):
+            return _render_shared_reaction_html(cache_key, store)
 
     return app
 

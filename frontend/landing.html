@@ -1,0 +1,1463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BondBreak — Transition State &amp; IRC Studio</title>
+  <meta name="description" content="Simulate 3D chemical reaction transition states and intrinsic reaction coordinates with ML potentials, Sella saddle-point refinement, and real-time bond tracking." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      /* Pigment-matched palette drawn from David's 1787 canvas + Lavoisier 1789 */
+      --soot: #11100e;
+      --soot-rgb: 17, 16, 14;
+      --bone: #eee7d8;
+      --bone-2: rgba(238, 231, 216, 0.78);
+      --bone-3: rgba(238, 231, 216, 0.50);
+      --vermilion: #b33b2e;
+      --vermilion-hi: #cf4c3d;
+      --verdigris: #7fa088;
+      --slate: #5f7382;
+      --hairline: rgba(238, 231, 216, 0.16);
+      --hairline-strong: rgba(238, 231, 216, 0.28);
+      --sans: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+      --grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      background: var(--soot);
+      color: var(--bone);
+      font-family: var(--sans);
+      overflow-x: clip;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    /* ── Fixed 100vw × 100dvh Full-Screen Woven Painting Background ─────────── */
+    .canvas-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      z-index: 1;
+      background: var(--soot);
+      overflow: hidden;
+    }
+
+    /* Subtle uniform dark shade so unboxed fonts stay legible over both blank linen & highlights */
+    .canvas-stage::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: rgba(12, 11, 9, 0.40);
+      pointer-events: none;
+    }
+
+    canvas#weaveCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Full-bleed subtle extra center shade on opening screen only (zero box edges!) */
+    .hero-atmosphere {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background: radial-gradient(
+        ellipse 75% 68% at 50% 48%,
+        rgba(12, 11, 9, 0.32) 0%,
+        rgba(12, 11, 9, 0.12) 55%,
+        transparent 100%
+      );
+      will-change: opacity;
+    }
+
+    /* Whisper-subtle physical linen/film grain */
+    .grain-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      background-image: var(--grain);
+      background-size: 180px 180px;
+      opacity: 0.45;
+      mix-blend-mode: overlay;
+    }
+
+    /* ── Quiet Swiss Top Nav (no solid box band!) ───────────────────────────── */
+    .top-nav {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 40;
+      height: 60px;
+      padding: 0 clamp(18px, 4vw, 44px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: linear-gradient(to bottom, rgba(12, 11, 9, 0.48) 0%, transparent 100%);
+      text-shadow: 0 1px 12px rgba(0, 0, 0, 0.72);
+    }
+    .top-nav.scrolled {
+      background: linear-gradient(to bottom, rgba(12, 11, 9, 0.56) 0%, transparent 100%);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--bone);
+      white-space: nowrap;
+    }
+    .brand-mark {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--vermilion);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: clamp(12px, 2vw, 24px);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--bone-2);
+    }
+    .nav-link {
+      transition: color 140ms ease;
+      white-space: nowrap;
+    }
+    .nav-link:hover { color: var(--bone); }
+
+    /* Nav Studio link stays quiet text on load — becomes matte bone button only after hero scrolls away! */
+    .nav-studio {
+      padding: 6px 0;
+      border-radius: 9999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--bone);
+      white-space: nowrap;
+      transition: background 200ms ease, color 200ms ease, padding 200ms ease;
+    }
+    .top-nav.scrolled .nav-studio {
+      padding: 6px 14px;
+      background: var(--bone);
+      color: var(--soot);
+      font-weight: 600;
+    }
+    .top-nav.scrolled .nav-studio:hover {
+      background: #fff8ea;
+    }
+
+    /* ── Scroll-Drawn Reaction Coordinate Rail (desktop right margin) ────────── */
+    .coord-rail {
+      position: fixed;
+      right: clamp(16px, 2.8vw, 34px);
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 35;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .rail-svg-wrap {
+      position: relative;
+      width: 44px;
+      height: 220px;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .rail-svg-wrap svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+    .rail-meta {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      color: var(--bone-2);
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      text-transform: uppercase;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7);
+    }
+    .rail-pct {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--bone);
+      font-variant-numeric: tabular-nums;
+    }
+    .rail-btn {
+      pointer-events: auto;
+      background: transparent;
+      border: 1px solid var(--hairline-strong);
+      color: var(--bone-2);
+      font-family: var(--mono);
+      font-size: 8.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 4px 7px;
+      border-radius: 9999px;
+      cursor: pointer;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.72);
+      transition: color 140ms ease, border-color 140ms ease;
+    }
+    .rail-btn:hover {
+      color: var(--bone);
+      border-color: var(--bone);
+    }
+
+    /* Ultra-slim bottom hairline energy curve for mobile screens */
+    .mobile-rail {
+      display: none;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 35;
+      padding: 24px 16px 12px;
+      background: linear-gradient(to top, rgba(17, 16, 14, 0.90) 0%, rgba(17, 16, 14, 0.52) 52%, transparent 100%);
+      pointer-events: none;
+    }
+    .mobile-rail-inner {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.92);
+    }
+    .mobile-curve {
+      flex: 1;
+      height: 18px;
+      cursor: pointer;
+    }
+    .mobile-curve svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    /* ── Natural Document-Flow Scroll Stream (moves 1:1 with your thumb!) ───── */
+    main.flow {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+    }
+
+    /* Opening Hero — completely unboxed, zero clipped rectangle edges! */
+    .hero-band {
+      min-height: 100vh;
+      min-height: 100svh;
+      padding: 96px clamp(22px, 6vw, 72px) 92px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    .hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      margin-bottom: 18px;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+    }
+    .hero-kicker .dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--vermilion);
+    }
+
+    .hero-title {
+      font-family: var(--sans);
+      font-size: clamp(54px, 11vw, 132px);
+      font-weight: 700;
+      line-height: 0.90;
+      letter-spacing: -0.048em;
+      color: var(--bone);
+      text-shadow: 0 6px 36px rgba(0, 0, 0, 0.42);
+      margin-bottom: 20px;
+    }
+
+    .hero-sub {
+      font-size: clamp(15px, 1.9vw, 18.5px);
+      font-weight: 400;
+      line-height: 1.48;
+      letter-spacing: -0.01em;
+      color: var(--bone-2);
+      max-width: 470px;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.62);
+      margin-bottom: 30px;
+    }
+
+    /* Flat matte bone CTA — ZERO gold gradient, ZERO glow! */
+    .btn-matte {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 13px 26px;
+      border-radius: 9999px;
+      background: var(--bone);
+      color: var(--soot);
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      border: none;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+      transition: transform 150ms ease, background 150ms ease;
+    }
+    .btn-matte:hover {
+      background: #faf5e8;
+      transform: translateY(-1px);
+    }
+    .btn-matte .arrow {
+      color: var(--vermilion);
+      font-weight: 600;
+    }
+
+    .hero-scroll-note {
+      position: absolute;
+      bottom: 28px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.72);
+    }
+
+    /* Balanced open painting gaps between chapters */
+    .gap-breath {
+      height: 38vh;
+      pointer-events: none;
+    }
+    .gap-short {
+      height: 28vh;
+      pointer-events: none;
+    }
+
+    /* ── Unboxed Archival Editorial Chapters (Geist Bold + '+' Hairlines!) ──── */
+    .chapter {
+      width: min(1160px, 100%);
+      margin: 0 auto;
+      padding: 0 clamp(20px, 5vw, 64px);
+      display: flex;
+      justify-content: flex-start;
+    }
+    .chapter.right {
+      justify-content: flex-end;
+      padding-right: clamp(72px, 8vw, 110px);
+    }
+
+    /* Completely unboxed editorial typography directly over the painting — ZERO font backdrop! */
+    .plate {
+      position: relative;
+      max-width: 560px;
+      width: 100%;
+      padding: 20px 0 8px;
+      border-top: 1px solid var(--hairline-strong);
+      background: none;
+      text-shadow:
+        0 1px 12px rgba(0, 0, 0, 0.90),
+        0 0 26px rgba(12, 11, 9, 0.72);
+    }
+    .plate::before,
+    .plate::after {
+      content: '+';
+      position: absolute;
+      top: -7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1;
+      color: var(--vermilion-hi);
+      font-weight: 500;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.88);
+    }
+    .plate::before { left: -3px; }
+    .plate::after { right: -3px; }
+
+    .plate-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      margin-bottom: 12px;
+    }
+    .plate-meta .fig {
+      color: var(--vermilion-hi);
+      font-weight: 500;
+    }
+
+    .plate-title {
+      font-family: var(--sans);
+      font-size: clamp(28px, 3.8vw, 40px);
+      font-weight: 700;
+      line-height: 1.04;
+      letter-spacing: -0.036em;
+      color: var(--bone);
+      margin-bottom: 14px;
+    }
+
+    .plate-body {
+      font-size: 14.5px;
+      line-height: 1.62;
+      color: rgba(244, 238, 226, 0.92);
+    }
+    .plate-body + .plate-body {
+      margin-top: 10px;
+    }
+    .plate-body code {
+      font-family: var(--mono);
+      font-size: 12.2px;
+      color: var(--bone);
+    }
+
+    .plate-points {
+      list-style: none;
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 13.5px;
+      line-height: 1.54;
+      color: rgba(244, 238, 226, 0.88);
+    }
+    .plate-points li {
+      position: relative;
+      padding-left: 18px;
+    }
+    .plate-points li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: var(--vermilion-hi);
+      font-family: var(--mono);
+    }
+    .plate-points strong {
+      color: var(--bone);
+      font-weight: 600;
+    }
+    .plate-points code {
+      font-family: var(--mono);
+      font-size: 11.8px;
+      color: var(--bone);
+    }
+
+    .plate-example {
+      margin-top: 14px;
+      padding-top: 11px;
+      border-top: 1px dashed var(--hairline-strong);
+      font-family: var(--mono);
+      font-size: 11.2px;
+      line-height: 1.55;
+      color: var(--bone-2);
+    }
+    .plate-example .ex-lbl {
+      color: var(--verdigris);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      font-size: 9.5px;
+      margin-right: 8px;
+    }
+
+    .plate-readout {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline-strong);
+      font-family: var(--mono);
+    }
+    .ro-val {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--bone);
+      font-variant-numeric: tabular-nums;
+    }
+    .ro-lbl {
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      margin-top: 2px;
+    }
+
+    /* Live Benchmarks Plate */
+    .plate.bench-plate {
+      max-width: 520px;
+    }
+    .bench-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px 28px;
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--hairline-strong);
+    }
+    .bench-val {
+      font-family: var(--mono);
+      font-size: clamp(32px, 4.6vw, 44px);
+      font-weight: 500;
+      letter-spacing: -0.04em;
+      line-height: 1.0;
+      color: var(--bone);
+      font-variant-numeric: tabular-nums;
+    }
+    .bench-val.ok { color: #8fb899; }
+    .bench-lbl {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+      margin-top: 5px;
+    }
+
+    .plate-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-top: 18px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline-strong);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--bone);
+    }
+    .plate-links a {
+      border-bottom: 1px solid var(--vermilion-hi);
+      padding-bottom: 2px;
+      transition: color 140ms ease;
+    }
+    .plate-links a:hover { color: var(--vermilion-hi); }
+
+    /* ── Closing Footer Plate (transparent over painting, zero box!) ────────── */
+    .footer-band {
+      width: min(1160px, 100%);
+      margin: 0 auto;
+      padding: 16px clamp(20px, 5vw, 64px) 84px;
+    }
+
+    .footer-plate {
+      position: relative;
+      padding: clamp(24px, 3.6vw, 34px) 0 10px;
+      border-top: 1px solid var(--hairline-strong);
+      background: none;
+      text-shadow:
+        0 1px 12px rgba(0, 0, 0, 0.82),
+        0 0 26px rgba(12, 11, 9, 0.56);
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .footer-plate::before,
+    .footer-plate::after {
+      content: '+';
+      position: absolute;
+      top: -7px;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1;
+      color: var(--vermilion);
+    }
+    .footer-plate::before { left: -4px; }
+    .footer-plate::after { right: -4px; }
+
+    .footer-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .footer-title {
+      font-family: var(--sans);
+      font-size: clamp(28px, 4.4vw, 44px);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 0.98;
+      color: var(--bone);
+    }
+    .footer-meta {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.06em;
+      color: var(--bone-2);
+      margin-top: 8px;
+    }
+
+    .contact-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .contact-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 15px;
+      border-radius: 9999px;
+      background: transparent;
+      border: 1px solid var(--hairline-strong);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--bone);
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .contact-pill:hover {
+      background: var(--bone);
+      color: var(--soot);
+      border-color: var(--bone);
+      text-shadow: none;
+    }
+    .contact-pill svg {
+      width: 13px;
+      height: 13px;
+      color: var(--vermilion-hi);
+      flex-shrink: 0;
+    }
+    .contact-pill:hover svg { color: var(--vermilion); }
+
+    .footer-bottom {
+      padding-top: 14px;
+      border-top: 1px solid var(--hairline-strong);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--bone-2);
+    }
+    .footer-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .footer-nav a:hover { color: var(--bone); }
+
+    .loading-veil {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--soot);
+      color: var(--bone-2);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      transition: opacity 380ms ease;
+    }
+    .loading-veil.done { opacity: 0; pointer-events: none; }
+
+    @media (max-width: 760px) {
+      .nav-link.hide-sm { display: none; }
+      .coord-rail { display: none; }
+      .mobile-rail { display: block; }
+      .chapter, .chapter.right {
+        padding: 0 20px;
+        justify-content: flex-start;
+      }
+      .plate, .plate.bench-plate {
+        max-width: none;
+        padding: 16px 0 54px;
+      }
+      .plate-title { font-size: clamp(24px, 6.8vw, 32px); margin-bottom: 10px; }
+      .plate-body { font-size: 13.5px; line-height: 1.54; }
+      .plate-points { margin-top: 10px; gap: 7px; font-size: 12.75px; line-height: 1.46; }
+      .plate-readout { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .ro-val { font-size: 11px; }
+      .gap-breath { height: 28vh; }
+      .footer-band { padding: 14px 20px 72px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="loadingVeil" class="loading-veil">Preparing canvas…</div>
+
+  <!-- Live Full-Screen Woven Painting Background -->
+  <div id="canvasStage" class="canvas-stage">
+    <canvas id="weaveCanvas" aria-label="Full-screen woven tapestry of The Death of Socrates"></canvas>
+  </div>
+  <div id="heroAtmosphere" class="hero-atmosphere" aria-hidden="true"></div>
+  <div class="grain-layer" aria-hidden="true"></div>
+
+  <!-- Quiet Swiss Navigation (single primary CTA discipline on load) -->
+  <header id="topNav" class="top-nav">
+    <a href="/" class="brand">
+      <span class="brand-mark"></span>
+      <span>BondBreak</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary navigation">
+      <a href="/benchmarks" class="nav-link hide-sm">Benchmarks</a>
+      <a href="/audit" class="nav-link hide-sm">Audit .xyz</a>
+      <a href="https://github.com/shreyyyyyyysketch/Bond-break" target="_blank" rel="noopener" class="nav-link hide-sm">GitHub</a>
+      <a href="/studio" class="nav-studio">Studio →</a>
+    </nav>
+  </header>
+
+  <!-- Desktop Scroll-Drawn 1px SVG Reaction Coordinate Rail (R -> TS‡ -> P) -->
+  <aside class="coord-rail" aria-label="Reaction coordinate progress">
+    <span class="rail-pct" id="railPct">0%</span>
+    <div class="rail-svg-wrap" id="railClick" title="Jump along reaction coordinate">
+      <svg viewBox="0 0 44 220" fill="none" aria-hidden="true">
+        <!-- Base ghost curve: vertical R (top) -> TS‡ saddle peak (left) -> P (bottom) -->
+        <path
+          id="railGhost"
+          d="M 32 8 C 32 58, 6 72, 6 110 C 6 148, 32 162, 32 212"
+          stroke="rgba(238,231,216,0.22)"
+          stroke-width="1"
+        />
+        <!-- Live scroll-drawn vermilion energy trace -->
+        <path
+          id="railDraw"
+          d="M 32 8 C 32 58, 6 72, 6 110 C 6 148, 32 162, 32 212"
+          stroke="#eee7d8"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        />
+        <!-- TS‡ marker dot -->
+        <circle cx="6" cy="110" r="2.2" fill="#b33b2e" />
+        <circle id="railBead" cx="32" cy="8" r="3.4" fill="#b33b2e" stroke="#eee7d8" stroke-width="1.1" />
+        <!-- R / TS‡ / P engraved labels -->
+        <text x="38" y="12" fill="rgba(238,231,216,0.55)" font-family="Geist Mono, monospace" font-size="7.5">R</text>
+        <text x="-8" y="113" fill="rgba(207,76,61,0.9)" font-family="Geist Mono, monospace" font-size="7">TS‡</text>
+        <text x="38" y="215" fill="rgba(238,231,216,0.55)" font-family="Geist Mono, monospace" font-size="7.5">P</text>
+      </svg>
+    </div>
+    <span class="rail-meta" id="railStage">Linen</span>
+    <button id="replayBtn" class="rail-btn" type="button" hidden>Reset</button>
+    <button id="fsBtn" class="rail-btn" type="button">Full</button>
+  </aside>
+
+  <!-- Mobile Ultra-Slim Horizontal Reaction Coordinate Curve -->
+  <div class="mobile-rail" aria-hidden="false">
+    <div class="mobile-rail-inner">
+      <span id="mStage">Linen</span>
+      <div class="mobile-curve" id="mobileRailClick">
+        <svg viewBox="0 0 220 18" fill="none" preserveAspectRatio="none">
+          <path
+            d="M 2 14 C 52 14, 72 3, 110 3 C 148 3, 168 14, 218 14"
+            stroke="rgba(238,231,216,0.22)"
+            stroke-width="1"
+          />
+          <path
+            id="mRailDraw"
+            d="M 2 14 C 52 14, 72 3, 110 3 C 148 3, 168 14, 218 14"
+            stroke="#eee7d8"
+            stroke-width="1.35"
+            stroke-linecap="round"
+          />
+          <circle cx="110" cy="3" r="2" fill="#b33b2e" />
+          <circle id="mRailBead" cx="2" cy="14" r="2.8" fill="#b33b2e" stroke="#eee7d8" stroke-width="1" />
+        </svg>
+      </div>
+      <span id="mPct">0%</span>
+      <button id="mReplayBtn" class="rail-btn" type="button" hidden>Reset</button>
+    </div>
+  </div>
+
+  <!-- Natural Scrolling Stream: moves 1:1 with your thumb! -->
+  <main class="flow">
+    <!-- Opening: Unboxed Geist Bold over full-bleed blank woven linen -->
+    <section class="hero-band">
+      <div class="hero-kicker">
+        <span class="dot"></span>
+        <span>Computational Reaction Studio</span>
+      </div>
+      <h1 class="hero-title">BondBreak</h1>
+      <p class="hero-sub">
+        3D transition states, verified saddle points, and intrinsic reaction coordinates — live in your browser.
+      </p>
+      <a id="heroStudioBtn" href="/studio" class="btn-matte">
+        <span>Open Studio</span>
+        <span class="arrow">→</span>
+      </a>
+      <span class="hero-scroll-note">Scroll ↓</span>
+    </section>
+
+    <div class="gap-short" aria-hidden="true"></div>
+
+    <!-- Plain-English Overview -->
+    <section class="chapter right">
+      <article class="plate">
+        <div class="plate-meta">
+          <span class="fig">OVERVIEW</span>
+          <span>How It Works</span>
+        </div>
+        <h2 class="plate-title">Watch the energy peak, not just start &amp; end</h2>
+        <p class="plate-body">
+          Most chemistry apps show you static molecules — reactants on one side, products on the other. BondBreak computes the path in between: the exact high-energy moment where old bonds stretch, new bonds start forming, and atoms cross the barrier.
+        </p>
+        <p class="plate-body">
+          Type a reaction in plain English or paste SMILES. BondBreak breaks it into individual steps, searches for the real saddle point with machine-learning potentials, rolls downhill in both directions to verify the endpoints match, and animates every frame in 3D inside your browser.
+        </p>
+        <div class="plate-example">
+          <span class="ex-lbl">Try</span>CBr.[Cl-] &gt;&gt; CCl.[Br-] &nbsp;·&nbsp; aldol condensation &nbsp;·&nbsp; C=CC=C.C=C &gt;&gt; C1=CCCCC1
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-breath" aria-hidden="true"></div>
+
+    <!-- FIG. 01 -->
+    <section class="chapter">
+      <article class="plate">
+        <div class="plate-meta">
+          <span class="fig">FIG. 01 — DECOMPOSE &amp; GATE</span>
+          <span>Zero GPU</span>
+        </div>
+        <h2 class="plate-title">Decompose &amp; gate every step</h2>
+        <p class="plate-body">
+          Multi-step reactions like an aldol condensation don't happen in a single leap — forcing one transition state for the whole mechanism always produces nonsense.
+        </p>
+        <ul class="plate-points">
+          <li><strong>Step-by-step splitting:</strong> Groq (<code>llama-3.3-70b-versatile</code>) parses natural-language or SMILES inputs into structured <code>elementary_steps</code> with strict Pydantic v2 validation — one transition state per step.</li>
+          <li><strong>Chemistry gatekeeper:</strong> Before any GPU container wakes up, RDKit checks sanitization, exact atom conservation, formal charge conservation, and electron parity (valid spin multiplicity).</li>
+          <li><strong>Resource guardrails:</strong> Rejects broken inputs or steps that change more than 4 bonds at once, exceed 60 atoms / 30 heavy atoms, or contain elements outside the active MLIP whitelist.</li>
+          <li><strong>Canonical caching:</strong> Every valid step hashes to a canonical SHA-256 key (reactants, products, charge, spin, solvent, pipeline version). Repeat runs return instantly via <code>200 OK</code> instead of queueing GPU work.</li>
+        </ul>
+        <div class="plate-readout">
+          <div><div class="ro-val">&lt; 50 ms</div><div class="ro-lbl">Validation</div></div>
+          <div><div class="ro-val">≤ 60 / 30</div><div class="ro-lbl">Atoms / Heavy</div></div>
+          <div><div class="ro-val">≤ 4</div><div class="ro-lbl">Bonds / step</div></div>
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-breath" aria-hidden="true"></div>
+
+    <!-- FIG. 02 -->
+    <section class="chapter right">
+      <article class="plate">
+        <div class="plate-meta">
+          <span class="fig">FIG. 02 — MAP, DOCK &amp; ROUTE</span>
+          <span>Hybrid TS Engine</span>
+        </div>
+        <h2 class="plate-title">Map, dock &amp; route without fake barriers</h2>
+        <p class="plate-body">
+          Half of all failed transition-state runs die before optimization even starts — usually from swapped atom indices or two charged reactants reacting immediately during pre-optimization.
+        </p>
+        <ul class="plate-points">
+          <li><strong>Real atom mapping:</strong> Uses an <code>RXNMapper → RDKit MCS/AAM</code> cascade (no naive element-sorting fallbacks). If confidence is too low, it fails cleanly with an explanation instead of guessing.</li>
+          <li><strong>Fragment-first 3D setup:</strong> Generates offline 3D conformers via <code>ETKDGv3 + MMFF94</code>, optimizes each reactant/product fragment separately first, then docks bimolecular partners ~3.2–3.8 Å apart with gentle restraints so barrierless proton transfers don't silently collapse into products.</li>
+          <li><strong>Equivalent-atom alignment:</strong> After Kabsch SVD alignment of heavy atoms, the Hungarian algorithm pairs equivalent hydrogens (like <code>-CH₃</code> or <code>H₂O</code>) to eliminate fake atom-swap clashes.</li>
+          <li><strong>Hybrid TS routing:</strong> Sends in-domain neutral unimolecular steps down the Fast Lane adapter (<code>React-OT / TS-DFM</code>), and routes charged, bimolecular, or heavy-element steps to Geodesic Interpolation → GPU <code>CI-NEB / GSM</code>.</li>
+        </ul>
+        <div class="plate-readout">
+          <div><div class="ro-val">ETKDGv3</div><div class="ro-lbl">Offline 3D</div></div>
+          <div><div class="ro-val">Hungarian</div><div class="ro-lbl">Permute</div></div>
+          <div><div class="ro-val">CI-NEB</div><div class="ro-lbl">Fallback</div></div>
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-breath" aria-hidden="true"></div>
+
+    <!-- FIG. 03 -->
+    <section class="chapter">
+      <article class="plate">
+        <div class="plate-meta">
+          <span class="fig">FIG. 03 — SADDLE, IRC &amp; SOLVATION</span>
+          <span>Verified TS‡</span>
+        </div>
+        <h2 class="plate-title">One imaginary mode on the reacting bonds</h2>
+        <p class="plate-body">
+          Standard downhill optimizers (like BFGS) slide right off a transition state into a valley. BondBreak climbs to the true saddle ridge and proves it connects both sides of the reaction.
+        </p>
+        <ul class="plate-points">
+          <li><strong>Sella refinement:</strong> Runs <code>Sella (order=1)</code> coupled directly to the ASE MLIP calculator (<code>MACE-OMol25 / AIMNet2</code>) with explicit charge and spin multiplicity.</li>
+          <li><strong>Hessian + mode projection:</strong> Verifies <em>exactly one</em> imaginary frequency (<code>|ν‡| &gt; 50 cm⁻¹</code>) and projects that normal mode onto the bonds that actually break or form — rejecting spectator vibrations like spinning methyl groups.</li>
+          <li><strong>Bidirectional IRC:</strong> Walks downhill forward and backward along the verified imaginary mode, then compares both endpoint molecular graphs against the intended reactant and product SMILES.</li>
+          <li><strong>Physics-aware solvation:</strong> Neutral reactions run in gas phase with single-point <code>xTB-ALPB</code> corrections; ionic or charge-separating steps use a custom <code>DeltaSolvationCalculator</code> combining gas-phase MLIP forces with analytical solvation gradients.</li>
+          <li><strong>Smooth dual-threshold bonds:</strong> Alvarez (2008) covalent radii render solid bonds below <code>1.15·R</code> and dashed partial bonds between <code>1.15–1.40·R</code> so nothing pops or flickers at the TS.</li>
+        </ul>
+        <div class="plate-readout">
+          <div><div class="ro-val">&gt; 50 cm⁻¹</div><div class="ro-lbl">|ν‡| Imag</div></div>
+          <div><div class="ro-val">1.15–1.40R</div><div class="ro-lbl">Alvarez</div></div>
+          <div><div class="ro-val">Δ-Solv</div><div class="ro-lbl">xTB-ALPB</div></div>
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-breath" aria-hidden="true"></div>
+
+    <!-- FIG. 04 — LIVE BENCHMARKS -->
+    <section class="chapter right">
+      <article class="plate bench-plate">
+        <div class="plate-meta">
+          <span class="fig">FIG. 04 — BENCHMARKS &amp; SANITY GATES</span>
+          <span id="benchMeta">Live report</span>
+        </div>
+        <h2 class="plate-title">Zero false-positive saddle points</h2>
+        <p class="plate-body">
+          A convincing 3D animation can still hide bad physics. Every completed trajectory runs through automated sanity checks in <code>irc_diagnostics.py</code> that flag <code>no_bond_change</code> (checked at 1.8, 2.0, and 2.2 Å), zig-zag frame oscillations, unphysical energy jumps, and endpoint mismatch reasons.
+        </p>
+        <p class="plate-body">
+          Results are strictly bucketed into <code>clean_pass</code>, <code>ambiguous_edge</code>, or <code>quarantine_fail</code> — quarantined runs are never counted as valid barriers.
+        </p>
+        <div class="bench-grid">
+          <div>
+            <div id="bPass" class="bench-val ok">—</div>
+            <div class="bench-lbl">Core pass rate</div>
+          </div>
+          <div>
+            <div id="bFalse" class="bench-val ok">—</div>
+            <div class="bench-lbl">False-positive TS</div>
+          </div>
+          <div>
+            <div id="bMae" class="bench-val">—</div>
+            <div class="bench-lbl">Barrier MAE (kcal/mol)</div>
+          </div>
+          <div>
+            <div id="bTiers" class="bench-val">—</div>
+            <div class="bench-lbl">Clean / Ambig / Quar</div>
+          </div>
+        </div>
+        <div class="plate-links">
+          <a href="/benchmarks">Benchmarks →</a>
+          <a href="/audit">Audit .xyz →</a>
+          <a href="/studio">Open Studio →</a>
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-breath" aria-hidden="true"></div>
+
+    <!-- FIG. 05 — STUDIO, ASYNC & HONEST NOTE -->
+    <section class="chapter">
+      <article class="plate">
+        <div class="plate-meta">
+          <span class="fig">FIG. 05 — STUDIO &amp; STACK</span>
+          <span>Live SSE + Exports</span>
+        </div>
+        <h2 class="plate-title">Built to poke at, share &amp; audit</h2>
+        <p class="plate-body">
+          No blocking requests or fake loading bars. Submissions return <code>202 Accepted</code> immediately and stream real queue position, solver stages, and logs over Redis-backed <strong>Server-Sent Events</strong> with <code>Last-Event-ID</code> resume and polling fallback.
+        </p>
+        <ul class="plate-points">
+          <li><strong>Inside the Studio:</strong> Scrub 3Dmol.js trajectories with dashed forming/breaking bonds, compare solvents side-by-side, inspect thermochemistry &amp; Eyring kinetics, and ask the AI Chemist drawer about the imaginary mode.</li>
+          <li><strong>One-click exports:</strong> Download <code>.mp4/.webm</code> video, <code>.gif</code> animation, <code>.csv</code> energy profile, multi-frame <code>.xyz</code>, or a permanent shareable <code>/r/{key}</code> link.</li>
+          <li><strong>Zero-GPU .xyz Auditor:</strong> Drop any trajectory from ORCA, Gaussian, xTB, or BondBreak into <code>/audit</code> for instant bond-change, smoothness, and energy sanity diagnostics.</li>
+          <li><strong>Honest note:</strong> BondBreak is a completely <em>vibecoded</em> side project built for fun and learning — great for exploring mechanisms visually, not a substitute for peer-reviewed DFT.</li>
+        </ul>
+        <div class="plate-links">
+          <a href="/studio">Launch Studio →</a>
+          <a href="/audit">Try .xyz Auditor →</a>
+          <a href="https://github.com/shreyyyyyyysketch/Bond-break" target="_blank" rel="noopener">Source on GitHub →</a>
+        </div>
+      </article>
+    </section>
+
+    <div class="gap-short" aria-hidden="true"></div>
+
+    <!-- Closing Footer Plate -->
+    <footer id="siteFooter" class="footer-band">
+      <div class="footer-plate">
+        <div class="footer-top">
+          <div>
+            <h2 class="footer-title">Run your next reaction.</h2>
+            <p class="footer-meta">BondBreak · Vibecoded fun side project by Shreyas · Plate: Jacques-Louis David, 1787 (Met CC0)</p>
+          </div>
+          <div class="contact-row">
+            <a class="contact-pill" href="https://www.instagram.com/shrryaas/" target="_blank" rel="noopener" aria-label="Instagram @shrryaas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+              </svg>
+              <span>@shrryaas</span>
+            </a>
+            <a class="contact-pill" href="mailto:shreyasbestha@gmail.com" aria-label="Email shreyasbestha@gmail.com">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <polyline points="22,6 12,13 2,6" />
+              </svg>
+              <span>shreyasbestha@gmail.com</span>
+            </a>
+          </div>
+        </div>
+        <div class="footer-bottom">
+          <div class="footer-nav">
+            <a href="/studio">Studio</a>
+            <a href="/benchmarks">Benchmarks</a>
+            <a href="/audit">Audit .xyz</a>
+            <a href="/tapestry">Tapestry</a>
+            <a href="https://github.com/shreyyyyyyysketch/Bond-break" target="_blank" rel="noopener">GitHub</a>
+          </div>
+          <a href="#top" id="backTopLink">Top ↑</a>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      const canvasStage = document.getElementById('canvasStage');
+      const canvas = document.getElementById('weaveCanvas');
+      const heroAtmosphere = document.getElementById('heroAtmosphere');
+      const topNav = document.getElementById('topNav');
+      const railDraw = document.getElementById('railDraw');
+      const railBead = document.getElementById('railBead');
+      const railPct = document.getElementById('railPct');
+      const railStage = document.getElementById('railStage');
+      const mRailDraw = document.getElementById('mRailDraw');
+      const mRailBead = document.getElementById('mRailBead');
+      const mPct = document.getElementById('mPct');
+      const mStage = document.getElementById('mStage');
+      const replayBtn = document.getElementById('replayBtn');
+      const mReplayBtn = document.getElementById('mReplayBtn');
+      const fsBtn = document.getElementById('fsBtn');
+      const railClick = document.getElementById('railClick');
+      const mobileRailClick = document.getElementById('mobileRailClick');
+      const backTopLink = document.getElementById('backTopLink');
+      const loadingVeil = document.getElementById('loadingVeil');
+
+      const vLen = railDraw.getTotalLength();
+      const mLen = mRailDraw.getTotalLength();
+      railDraw.style.strokeDasharray = `${vLen}`;
+      railDraw.style.strokeDashoffset = `${vLen}`;
+      mRailDraw.style.strokeDasharray = `${mLen}`;
+      mRailDraw.style.strokeDashoffset = `${mLen}`;
+
+      let targetP = 0;
+      let curP = 0;
+      let displayP = 0;
+      let completed = false;
+
+      function clamp(v, lo = 0, hi = 1) { return v < lo ? lo : (v > hi ? hi : v); }
+
+      function computeScrollProgress() {
+        const maxS = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        return clamp(window.scrollY / maxS, 0, 1);
+      }
+
+      window.addEventListener('scroll', () => {
+        targetP = computeScrollProgress();
+        topNav.classList.toggle('scrolled', window.scrollY > window.innerHeight * 0.42);
+      }, { passive: true });
+
+      railClick.addEventListener('click', (e) => {
+        const rect = railClick.getBoundingClientRect();
+        const frac = clamp((e.clientY - rect.top) / Math.max(rect.height, 1), 0, 1);
+        const maxS = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo({ top: frac * maxS, behavior: 'smooth' });
+      });
+
+      mobileRailClick.addEventListener('click', (e) => {
+        const rect = mobileRailClick.getBoundingClientRect();
+        const frac = clamp((e.clientX - rect.left) / Math.max(rect.width, 1), 0, 1);
+        const maxS = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo({ top: frac * maxS, behavior: 'smooth' });
+      });
+
+      backTopLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+
+      function resetAll() {
+        completed = false;
+        displayP = 0;
+        targetP = 0;
+        curP = 0;
+        replayBtn.hidden = true;
+        mReplayBtn.hidden = true;
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+      replayBtn.addEventListener('click', resetAll);
+      mReplayBtn.addEventListener('click', resetAll);
+
+      fsBtn.addEventListener('click', async () => {
+        try {
+          if (!document.fullscreenElement) {
+            await (document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : canvasStage.webkitRequestFullscreen?.());
+            if (screen.orientation && screen.orientation.lock) {
+              screen.orientation.lock('landscape').catch(() => {});
+            }
+          } else {
+            await document.exitFullscreen();
+            if (screen.orientation && screen.orientation.unlock) {
+              screen.orientation.unlock();
+            }
+          }
+        } catch (_) {}
+      });
+      document.addEventListener('fullscreenchange', () => {
+        fsBtn.textContent = document.fullscreenElement ? 'Exit' : 'Full';
+        resizeCanvas();
+      });
+
+      // Load real live benchmark metrics
+      fetch('/api/benchmark/summary')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const rep = data && data.latest_core_report;
+          const s = rep && rep.summary;
+          if (!s) return;
+          document.getElementById('bPass').textContent = `${Number(s.pass_rate_pct ?? 0).toFixed(0)}%`;
+          document.getElementById('bFalse').textContent = String(s.false_positive_ts ?? 0);
+          document.getElementById('bMae').textContent = s.barrier_mae_kcal != null ? Number(s.barrier_mae_kcal).toFixed(2) : '—';
+          document.getElementById('bTiers').textContent = `${s.clean_pass_count ?? 0}/${s.ambiguous_edge_count ?? 0}/${s.quarantine_fail_count ?? 0}`;
+          document.getElementById('benchMeta').textContent = `n=${s.total} · ${Number(s.total_runtime_s ?? 0).toFixed(1)}s`;
+        })
+        .catch(() => {});
+
+      // ── Load v5 Bayeux Tapestry GPU Textures ──────────────────────────────────
+      const urls = {
+        linen: '/static/assets/socrates_linen_v5.webp?v=5',
+        woven: '/static/assets/socrates_bayeux_v5.webp?v=5',
+        basting: '/static/assets/socrates_outlines_v5.webp?v=5',
+        map: '/static/assets/socrates_bayeux_map_v5.webp?v=5',
+      };
+
+      function loadImage(src) {
+        return new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = src;
+        });
+      }
+
+      let gl = null;
+      let uProgressLoc = null;
+      let uPanLoc = null;
+      let uTimeLoc = null;
+      let uRotatedLoc = null;
+      let uViewportLoc = null;
+      let fallback2d = null;
+      let loadedImgs = null;
+
+      const VERT_SRC = `
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+          gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+      `;
+
+      const FRAG_SRC = `
+        precision mediump float;
+        varying vec2 vUv;
+        uniform sampler2D uLinen;
+        uniform sampler2D uWoven;
+        uniform sampler2D uBasting;
+        uniform sampler2D uWeaveMap;
+        uniform float uProgress;
+        uniform float uPan;
+        uniform float uTime;
+        uniform float uRotated;
+        uniform vec2 uViewport;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          float imgAspect = (uRotated > 0.5) ? (1191.0 / 1800.0) : (1800.0 / 1191.0);
+          float scrAspect = uViewport.x / max(uViewport.y, 1.0);
+          vec2 uvC = vUv - 0.5;
+          if (scrAspect > imgAspect) {
+            uvC.y *= (imgAspect / scrAspect);
+          } else {
+            uvC.x *= (scrAspect / imgAspect);
+          }
+          vec2 screenUv = uvC + 0.5;
+          vec2 baseUv = (uRotated > 0.5) ? vec2(screenUv.y, 1.0 - screenUv.x) : screenUv;
+
+          // Constant close-up zoom scrolling Plato -> bottom (no zoom-out!)
+          float z = (uRotated > 0.5) ? 1.32 : 1.34;
+          float span = 1.0 / z;
+          float halfSpan = 0.5 * span;
+          float panP = smoothstep(0.0, 1.0, clamp(uPan, 0.0, 1.0));
+          float trackX = mix(halfSpan, 1.0 - halfSpan, panP);
+          vec2 artUv = vec2(
+            clamp(trackX + (baseUv.x - 0.5) * span, 0.0, 1.0),
+            clamp(0.5 + (baseUv.y - 0.5) * span, 0.0, 1.0)
+          );
+
+          vec3 linen    = texture2D(uLinen, artUv).rgb;
+          vec3 woven    = texture2D(uWoven, artUv).rgb;
+          vec4 outlines = texture2D(uBasting, artUv);
+          vec3 rMap     = texture2D(uWeaveMap, artUv).rgb;
+
+          float rArr  = rMap.r;
+          float gTuft = rMap.g;
+          float bHero = rMap.b;
+
+          float pRaw = clamp((uProgress - 0.03) / 0.94, 0.0, 1.0);
+          float globalStart = smoothstep(0.0, 0.032, pRaw);
+          float p = pRaw * 1.12;
+
+          // Stage 1: Bold raised dark-espresso embroidered outlines sprout first
+          float lineT = rArr - 0.14 - bHero * 0.10 + (gTuft - 0.5) * 0.040;
+          float lineDraw = smoothstep(lineT - 0.022, lineT + 0.018, p) * globalStart;
+          vec3 col = mix(linen, outlines.rgb, outlines.a * lineDraw * 0.96);
+
+          // Stage 2: Matte dyed woven tapestry fill blooms tightly inside outlines
+          float fillT = rArr + (gTuft - 0.5) * 0.056;
+          float fillMask = smoothstep(fillT - 0.014, fillT + 0.010, p) * globalStart;
+          float edgeBand = smoothstep(fillT - 0.026, fillT - 0.011, p) * (1.0 - fillMask) * globalStart;
+          col *= (1.0 - edgeBand * 0.30);
+          col = mix(col, woven, fillMask);
+
+          // Stage 3: Restrained warm ember glint along active stitching edge
+          float frontier = exp(-pow((p - fillT) * 32.0, 2.0)) * globalStart;
+          float activeMask = step(0.004, pRaw) * (1.0 - step(0.992, pRaw));
+          float rimPulse = 0.72 + 0.28 * sin(uTime * 3.1 + artUv.x * 16.0 - artUv.y * 12.0);
+          col += vec3(0.28, 0.11, 0.04) * frontier * rimPulse * activeMask * (0.28 + 0.72 * bHero);
+
+          vec2 sparkGrid = artUv * vec2(84.0, 56.0) + vec2(-uTime * 0.22, uTime * 0.38);
+          vec2 sgId = floor(sparkGrid);
+          vec2 sgF  = fract(sparkGrid) - 0.5;
+          float rnd = hash21(sgId);
+          float sparkDot = smoothstep(0.18, 0.02, length(sgF - vec2(rnd - 0.5, fract(rnd * 17.3) - 0.5) * 0.55));
+          float sparkOn = step(0.92, rnd) * (0.5 + 0.5 * sin(uTime * 5.0 + rnd * 40.0));
+          float sparkZone = smoothstep(0.20, 0.0, abs(p - rArr));
+          col += vec3(0.92, 0.42, 0.16) * sparkDot * sparkOn * sparkZone * activeMask * 1.05;
+
+          vec2 vd = (vUv - vec2(0.5)) * vec2(1.10, 1.10);
+          float vig = 1.0 - 0.16 * dot(vd, vd);
+          col *= clamp(vig, 0.80, 1.0);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      function compileShader(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(s) || 'Shader compile error');
+        }
+        return s;
+      }
+
+      function uploadTex(unit, img) {
+        const tex = gl.createTexture();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        return tex;
+      }
+
+      function initWebGL(imgs) {
+        gl = canvas.getContext('webgl', { antialias: false, alpha: false, powerPreference: 'high-performance' })
+          || canvas.getContext('experimental-webgl');
+        if (!gl) return false;
+
+        const prog = gl.createProgram();
+        gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VERT_SRC));
+        gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FRAG_SRC));
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(prog) || 'Program link error');
+        }
+        gl.useProgram(prog);
+
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const aPos = gl.getAttribLocation(prog, 'aPos');
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        uploadTex(0, imgs.linen);
+        uploadTex(1, imgs.woven);
+        uploadTex(2, imgs.basting);
+        uploadTex(3, imgs.map);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uLinen'), 0);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uWoven'), 1);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uBasting'), 2);
+        gl.uniform1i(gl.getUniformLocation(prog, 'uWeaveMap'), 3);
+
+        uProgressLoc = gl.getUniformLocation(prog, 'uProgress');
+        uPanLoc = gl.getUniformLocation(prog, 'uPan');
+        uTimeLoc = gl.getUniformLocation(prog, 'uTime');
+        uRotatedLoc = gl.getUniformLocation(prog, 'uRotated');
+        uViewportLoc = gl.getUniformLocation(prog, 'uViewport');
+        return true;
+      }
+
+      let isRotated = false;
+      function resizeCanvas() {
+        const fs = !!document.fullscreenElement;
+        isRotated = !fs && window.innerHeight > window.innerWidth;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.round(rect.width * dpr));
+        const h = Math.max(1, Math.round(rect.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        if (gl) gl.viewport(0, 0, w, h);
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      function stageName(p, done) {
+        if (done) return 'Complete';
+        if (p < 0.06) return 'Linen';
+        if (p < 0.19) return 'Overview';
+        if (p < 0.36) return '01 Gate';
+        if (p < 0.53) return '02 Route';
+        if (p < 0.70) return '03 Saddle';
+        if (p < 0.85) return '04 Bench';
+        return '05 Studio';
+      }
+
+      function tick(nowMs) {
+        curP += (targetP - curP) * 0.14;
+        if (Math.abs(targetP - curP) < 0.00025) curP = targetP;
+
+        if (!completed) {
+          displayP = curP;
+          if (curP >= 0.992) {
+            displayP = 1.0;
+            completed = true;
+            replayBtn.hidden = false;
+            mReplayBtn.hidden = false;
+          }
+        }
+
+        // Gently relax the full-bleed atmospheric veil as user leaves the opening hero
+        const veilAmt = clamp(1 - curP * 5.2, 0, 1);
+        heroAtmosphere.style.opacity = veilAmt.toFixed(3);
+
+        if (gl) {
+          gl.uniform1f(uProgressLoc, displayP);
+          gl.uniform1f(uPanLoc, curP);
+          gl.uniform1f(uTimeLoc, nowMs * 0.001);
+          gl.uniform1f(uRotatedLoc, isRotated ? 1.0 : 0.0);
+          gl.uniform2f(uViewportLoc, canvas.width, canvas.height);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } else if (fallback2d && loadedImgs) {
+          const w = canvas.width, h = canvas.height;
+          fallback2d.save();
+          if (isRotated) {
+            fallback2d.translate(w, 0);
+            fallback2d.rotate(Math.PI / 2);
+            fallback2d.drawImage(loadedImgs.linen, 0, 0, h, w);
+            fallback2d.globalAlpha = displayP;
+            fallback2d.drawImage(loadedImgs.woven, 0, 0, h, w);
+          } else {
+            fallback2d.drawImage(loadedImgs.linen, 0, 0, w, h);
+            fallback2d.globalAlpha = displayP;
+            fallback2d.drawImage(loadedImgs.woven, 0, 0, w, h);
+          }
+          fallback2d.restore();
+        }
+
+        // Update scroll-drawn SVG Reaction Coordinate curves (desktop + mobile)
+        const vPt = railDraw.getPointAtLength(vLen * curP);
+        railDraw.style.strokeDashoffset = `${(vLen * (1 - displayP)).toFixed(2)}`;
+        railBead.setAttribute('cx', vPt.x.toFixed(1));
+        railBead.setAttribute('cy', vPt.y.toFixed(1));
+
+        const mPt = mRailDraw.getPointAtLength(mLen * curP);
+        mRailDraw.style.strokeDashoffset = `${(mLen * (1 - displayP)).toFixed(2)}`;
+        mRailBead.setAttribute('cx', mPt.x.toFixed(1));
+        mRailBead.setAttribute('cy', mPt.y.toFixed(1));
+
+        const pct = `${Math.round(displayP * 100)}%`;
+        const lbl = stageName(curP, completed);
+        railPct.textContent = pct;
+        railStage.textContent = lbl;
+        mPct.textContent = pct;
+        mStage.textContent = lbl;
+
+        requestAnimationFrame(tick);
+      }
+
+      async function boot() {
+        try {
+          const [linen, woven, basting, map] = await Promise.all([
+            loadImage(urls.linen),
+            loadImage(urls.woven),
+            loadImage(urls.basting),
+            loadImage(urls.map),
+          ]);
+          loadedImgs = { linen, woven, basting, map };
+          if (!initWebGL(loadedImgs)) {
+            fallback2d = canvas.getContext('2d');
+          }
+          resizeCanvas();
+          targetP = computeScrollProgress();
+          curP = targetP;
+          displayP = targetP;
+          topNav.classList.toggle('scrolled', window.scrollY > window.innerHeight * 0.42);
+          loadingVeil.classList.add('done');
+          requestAnimationFrame(tick);
+        } catch (err) {
+          loadingVeil.textContent = `Could not load canvas: ${err.message}`;
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

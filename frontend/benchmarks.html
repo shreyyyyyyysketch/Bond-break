@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Benchmarks — BondBreak</title>
+  <meta name="description" content="Reproducible transition-state and IRC benchmark metrics for BondBreak." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/site.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="/">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <line x1="6.5" y1="16.5" x2="12" y2="7.5" stroke="#7fa088" stroke-width="2" stroke-linecap="round" />
+          <line x1="12" y1="7.5" x2="17.5" y2="16.5" stroke="#b33b2e" stroke-width="2" stroke-dasharray="2.4 2.4" stroke-linecap="round" />
+          <circle cx="6.5" cy="16.5" r="2.8" fill="#11100e" stroke="#eee7d8" stroke-width="1.6" />
+          <circle cx="12" cy="7.5" r="2.8" fill="#eee7d8" />
+          <circle cx="17.5" cy="16.5" r="2.8" fill="#11100e" stroke="#b33b2e" stroke-width="1.6" />
+        </svg>
+        <span>BondBreak</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="nav-link" href="/studio">Studio</a>
+        <a class="nav-link active" href="/benchmarks">Benchmarks</a>
+        <a class="nav-link" href="/audit">Audit .xyz</a>
+        <a class="nav-link hide-sm" href="https://github.com/shreyyyyyyysketch/Bond-break" target="_blank" rel="noopener">GitHub</a>
+        <a class="header-cta" href="/studio">Open Studio</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-kicker">Benchmarks</div>
+        <h1 class="page-title">Honest accuracy &amp; zero false-positive TS</h1>
+        <p class="page-sub">
+          Every core run executes in an isolated single-threaded worker and classifies outcomes into
+          <span class="mono">clean_pass</span>, <span class="mono">ambiguous_edge</span>, or <span class="mono">quarantine_fail</span>.
+          Quarantined traps are never counted as valid barriers.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <div id="kpiPass" class="kpi-num accent">—</div>
+            <div class="kpi-label">Core pass rate</div>
+          </div>
+          <div class="kpi-card">
+            <div id="kpiFalseTs" class="kpi-num accent">—</div>
+            <div class="kpi-label">False-positive TS</div>
+          </div>
+          <div class="kpi-card">
+            <div id="kpiMae" class="kpi-num">—</div>
+            <div class="kpi-label">Barrier MAE (kcal/mol)</div>
+          </div>
+          <div class="kpi-card">
+            <div id="kpiTiers" class="kpi-num" style="font-size:22px;padding-top:4px;">—</div>
+            <div class="kpi-label">Clean / Ambiguous / Quarantined</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Latest core run</div>
+            <h2 class="section-title">CI verification report</h2>
+          </div>
+          <span id="reportMeta" class="mono subtle" style="font-size:11.5px;">Loading…</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Reaction</th>
+                <th>Outcome</th>
+                <th>Validation Tier</th>
+                <th>Eₐ (kcal/mol)</th>
+                <th>Lit Eₐ</th>
+                <th>ΔG‡</th>
+                <th>Imag (cm⁻¹)</th>
+                <th>EP</th>
+                <th>Time</th>
+              </tr>
+            </thead>
+            <tbody id="coreBody">
+              <tr><td colspan="9" class="subtle">Loading latest core report…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <div class="section-kicker">Dataset</div>
+            <h2 id="datasetTitle" class="section-title">Curated benchmark reactions</h2>
+          </div>
+        </div>
+
+        <div class="filter-row" id="datasetFilters">
+          <button class="chip active" data-filter="all" type="button">All</button>
+          <button class="chip" data-filter="core" type="button">Core</button>
+          <button class="chip" data-filter="verified_ts" type="button">Verified TS</button>
+          <button class="chip" data-filter="barrierless" type="button">Barrierless</button>
+          <button class="chip" data-filter="challenging" type="button">Challenging</button>
+          <button class="chip" data-filter="gk_reject" type="button">Gatekeeper reject</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Class</th>
+                <th>Reaction SMILES</th>
+                <th>Solvent</th>
+                <th>Expected</th>
+                <th>Lit Eₐ</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="datasetBody">
+              <tr><td colspan="7" class="subtle">Loading dataset…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div><strong style="color:var(--ink);">BondBreak</strong> · Reproducible suite defined in <span class="mono">benchmarks/reactions.json</span>.</div>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/studio">Studio</a>
+        <a href="/audit">Audit .xyz</a>
+        <a class="footer-pill" href="https://www.instagram.com/shrryaas/" target="_blank" rel="noopener">@shrryaas</a>
+        <a class="footer-pill" href="mailto:shreyasbestha@gmail.com">shreyasbestha@gmail.com</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function tierBadge(tier) {
+      if (tier === 'clean_pass') return '<span class="badge badge-ok">clean_pass</span>';
+      if (tier === 'ambiguous_edge') return '<span class="badge badge-warn">ambiguous_edge</span>';
+      if (tier === 'quarantine_fail') return '<span class="badge badge-err">quarantine_fail</span>';
+      return '<span class="badge badge-neutral">—</span>';
+    }
+
+    let allReactions = [];
+
+    function renderDataset(filter) {
+      const body = document.getElementById('datasetBody');
+      const rows = allReactions.filter((r) => {
+        if (filter === 'all') return true;
+        if (filter === 'core') return r.subset === 'core';
+        return r.expected === filter;
+      });
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="7" class="subtle">No matching benchmark reactions.</td></tr>';
+        return;
+      }
+      body.innerHTML = rows.map((r) => {
+        const eq = `${r.reactant_smiles}>>${r.product_smiles}`;
+        const studioUrl = `/studio?preset=${encodeURIComponent(eq)}&solvent=${encodeURIComponent(r.solvent || 'gas')}`;
+        return `
+          <tr>
+            <td class="mono" style="font-size:12px;font-weight:500;">${esc(r.id)}</td>
+            <td class="muted">${esc((r.reaction_class || 'other').replace(/_/g, ' '))}</td>
+            <td class="mono muted" style="font-size:11px;max-width:300px;overflow-wrap:anywhere;">${esc(r.reactant_smiles)} → ${esc(r.product_smiles)}</td>
+            <td class="mono" style="font-size:11.5px;">${esc(r.solvent || 'gas')}</td>
+            <td><span class="badge badge-neutral">${esc(r.expected || 'challenging')}</span></td>
+            <td class="mono" style="font-size:12px;">${r.lit_ea_kcal != null ? Number(r.lit_ea_kcal).toFixed(1) : '—'}</td>
+            <td><a class="table-action" href="${studioUrl}">Run →</a></td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function loadBenchmarks() {
+      const res = await fetch('/api/benchmark/summary');
+      const data = await res.json();
+      allReactions = Array.isArray(data.reactions) ? data.reactions : [];
+      document.getElementById('datasetTitle').textContent = `Curated benchmark reactions (${allReactions.length})`;
+      renderDataset('all');
+
+      const rep = data.latest_core_report;
+      const coreBody = document.getElementById('coreBody');
+      if (!rep || !rep.summary) {
+        coreBody.innerHTML = '<tr><td colspan="9" class="subtle">No core run report bundled yet. Run <span class="mono">python benchmarks/run_benchmark.py --subset core --out benchmarks/latest_core_report.json</span>.</td></tr>';
+        document.getElementById('reportMeta').textContent = 'No report found';
+        return;
+      }
+
+      const s = rep.summary;
+      document.getElementById('kpiPass').textContent = `${Number(s.pass_rate_pct ?? 0).toFixed(0)}%`;
+      document.getElementById('kpiFalseTs').textContent = String(s.false_positive_ts ?? 0);
+      document.getElementById('kpiMae').textContent = s.barrier_mae_kcal != null ? `${Number(s.barrier_mae_kcal).toFixed(2)}` : '—';
+      document.getElementById('kpiTiers').textContent = `${s.clean_pass_count ?? 0} / ${s.ambiguous_edge_count ?? 0} / ${s.quarantine_fail_count ?? 0}`;
+      document.getElementById('reportMeta').textContent = `n=${s.total} · runtime ${Number(s.total_runtime_s ?? 0).toFixed(1)}s · MAE n=${s.mae_n ?? 0}`;
+
+      coreBody.innerHTML = (rep.rows || []).map((r) => {
+        let outcome = r.status;
+        if (r.status === 'gk_reject') outcome = r.gk_error_code || 'rejected';
+        else if (r.verified_ts && r.ep_ok) outcome = 'verified_ts';
+        else if (r.is_barrierless) outcome = 'barrierless';
+        else if (r.status === 'ok') outcome = 'unverified';
+        const showTier = r.status === 'ok' ? tierBadge(r.validation_tier) : '<span class="badge badge-neutral">—</span>';
+        const ep = r.status !== 'ok' ? '—' : (r.ep_ok ? '<span class="badge badge-ok">yes</span>' : '<span class="badge badge-err">no</span>');
+        return `
+          <tr>
+            <td class="mono" style="font-size:12px;font-weight:500;">${esc(r.id)}</td>
+            <td class="mono" style="font-size:11.5px;">${esc(outcome)}${r.stepwise_mechanism ? ` <span class="subtle">(${esc(r.stepwise_mechanism)})</span>` : ''}</td>
+            <td>${showTier}</td>
+            <td class="mono" style="font-size:12px;">${r.barrier_kcal != null ? Number(r.barrier_kcal).toFixed(1) : '—'}</td>
+            <td class="mono subtle" style="font-size:12px;">${r.lit_ea_kcal != null ? Number(r.lit_ea_kcal).toFixed(1) : '—'}</td>
+            <td class="mono" style="font-size:12px;">${r.delta_g_ddagger_kcal != null ? Number(r.delta_g_ddagger_kcal).toFixed(1) : '—'}</td>
+            <td class="mono" style="font-size:12px;">${r.primary_imag_cm1 != null ? Number(r.primary_imag_cm1).toFixed(1) : '—'}</td>
+            <td>${ep}</td>
+            <td class="mono subtle" style="font-size:11.5px;">${r.runtime_s != null ? `${Number(r.runtime_s).toFixed(1)}s` : '—'}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    document.getElementById('datasetFilters').addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip');
+      if (!btn) return;
+      document.querySelectorAll('#datasetFilters .chip').forEach((c) => c.classList.remove('active'));
+      btn.classList.add('active');
+      renderDataset(btn.dataset.filter);
+    });
+
+    loadBenchmarks().catch(() => {
+      document.getElementById('coreBody').innerHTML = '<tr><td colspan="9" class="subtle">Failed to load benchmark data.</td></tr>';
+    });
+  </script>
+</body>
+</html>
